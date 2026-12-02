@@ -1,0 +1,35 @@
+package java.util;
+public class Timer implements Runnable {
+    private Vector tasks = new Vector(); private boolean dead; private Thread t;
+    public Timer() { t = new Thread(this); t.start(); }
+    public void run() {
+        for (;;) {
+            TimerTask due = null; long wait = 1000;
+            synchronized (this) {
+                if (dead) return;
+                long now = System.currentTimeMillis();
+                for (int i = 0; i < tasks.size(); i++) {
+                    TimerTask k = (TimerTask) tasks.elementAt(i);
+                    if (k.cancelled) { tasks.removeElementAt(i--); continue; }
+                    if (k.next <= now) { due = k; break; }
+                    if (k.next - now < wait) wait = k.next - now;
+                }
+                if (due != null) { if (due.period > 0) due.next += due.period; else { due.cancelled = true; tasks.removeElement(due); } }
+            }
+            if (due != null) { try { due.run(); } catch (Throwable e) { synchronized (this) { dead = true; } return; } continue; }
+            try { Thread.sleep(wait < 1 ? 1 : wait > 20 ? 20 : wait); } catch (InterruptedException e) {}
+        }
+    }
+    private synchronized void add(TimerTask k, long first, long period) {
+        if (dead) throw new IllegalStateException("Timer cancelled");
+        if (k.scheduled) throw new IllegalStateException("Task already scheduled");
+        k.scheduled = true; k.next = System.currentTimeMillis() + first; k.period = period; tasks.addElement(k);
+    }
+    public void schedule(TimerTask k, long delay) { if (delay < 0) throw new IllegalArgumentException(); add(k, delay, 0); }
+    public void schedule(TimerTask k, long delay, long period) { if (delay < 0 || period <= 0) throw new IllegalArgumentException(); add(k, delay, period); }
+    public void schedule(TimerTask k, Date at) { add(k, Math.max(0, at.getTime() - System.currentTimeMillis()), 0); }
+    public void schedule(TimerTask k, Date at, long period) { add(k, Math.max(0, at.getTime() - System.currentTimeMillis()), period); }
+    public void scheduleAtFixedRate(TimerTask k, long delay, long period) { schedule(k, delay, period); }
+    public void scheduleAtFixedRate(TimerTask k, Date at, long period) { schedule(k, at, period); }
+    public synchronized void cancel() { dead = true; tasks.removeAllElements(); }
+}

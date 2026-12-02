@@ -121,6 +121,7 @@ void fat_flush_buf2(fatdata_t *fatdata) {
 	}
 }
 
+static unsigned fat_hint;
 uint8_t* fat_read_chain(fatdata_t *fatdata, unsigned clust) {
 	uint8_t *buf;
 	uint32_t pos = clust >> 7;
@@ -151,24 +152,32 @@ unsigned fat_alloc_clust(fatdata_t *fatdata, unsigned clust, uint32_t *start) {
 	}
 	if (!start) return next;
 	FAT_LOG("fat: alloc prev 0x%x\n", clust);
-	next = clust ? clust + 1 : 2;
-	for (;;) {
-		unsigned n = fatdata->cnum + 2, end;
-		if (next == n) next = 2;
-		if (next == clust) break;
-		if (next < clust) n = clust;
-		end = (next + 128) & ~127;
-		if (end > n) end = n;
-		buf = fat_read_chain(fatdata, next);
-		if (!buf) return FAT_CLUST_ERR;
-		for (; next < end; next++)
-			if (!((uint32_t*)buf)[next & 127]) goto found;
+	/* start looking where the last allocation ended: scanning the whole FAT from the beginning for every new
+	   file or folder takes minutes on a big, well filled card */
+	next = clust ? clust + 1 : (fat_hint >= 2 && fat_hint < fatdata->cnum + 2 ? fat_hint : 2);
+	{
+		unsigned budget = fatdata->cnum + 128;
+		for (;;) {
+			unsigned n = fatdata->cnum + 2, end;
+			if (next >= n) next = 2;
+			if (next == clust) break;
+			if (next < clust) n = clust;
+			end = (next + 128) & ~127;
+			if (end > n) end = n;
+			buf = fat_read_chain(fatdata, next);
+			if (!buf) return FAT_CLUST_ERR;
+			for (; next < end; next++)
+				if (!((uint32_t*)buf)[next & 127]) goto found;
+			if (budget <= 128) break;
+			budget -= 128;
+		}
 	}
 	FAT_LOG("fat: alloc failed\n");
 	return FAT_CLUST_ERR;
 
 found:
 	FAT_LOG("fat: alloc next 0x%x\n", next);
+	fat_hint = next + 1;
 	((uint32_t*)buf)[next & 127] = 0xfffffff;
 	fatdata->flags |= FAT_FLUSH_BUF2;
 	if (!clust) *start = next;
@@ -186,6 +195,7 @@ void fat_free_chain(fatdata_t *fatdata, unsigned clust, unsigned val) {
 	for (;; val = 0) {
 		if (clust - 2 >= fatdata->cnum) break;
 		FAT_LOG("fat: %s 0x%x\n", val ? "end" : "free", clust);
+		if (!val && clust < fat_hint) fat_hint = clust;
 		buf = fat_read_chain(fatdata, clust);
 		if (!buf) break;
 		pos = clust & 127;
@@ -201,9 +211,10 @@ void fat_free_chain(fatdata_t *fatdata, unsigned clust, unsigned val) {
 static int fat_enum_entry(fatdata_t *fatdata, unsigned clust,
 		int (*cb)(void*, fat_entry_t*), void *cbdata) {
 	uint8_t *buf;
-	uint32_t spos, send, idx;
+	uint32_t spos, send, idx, guard = 0;
 	for (;;) {
 		if ((spos = clust - 2) >= fatdata->cnum) break;
+		if (++guard > fatdata->cnum) break; /* looping cluster chain */
 		spos = (spos << fatdata->csh) + fatdata->data_seg;
 		send = spos + fatdata->csize;
 		do {
@@ -216,12 +227,17 @@ static int fat_enum_entry(fatdata_t *fatdata, unsigned clust,
 				}
 				p = (fat_entry_t*)buf + idx;
 				a = p->raw[0];
-				if (!a) return 0; // end
+				if (!a) {
+					/* end marker; but tolerate one wrongly left in front of a further cluster */
+					if ((fat_next_clust(fatdata, clust) - 2) >= fatdata->cnum) return 0;
+					goto nextclust;
+				}
 				if (a == 0xe5) continue; // deleted
 				ret = cb(cbdata, p);
 				if (ret) return ret;
 			}
 		} while (++spos < send);
+nextclust:
 		clust = fat_next_clust(fatdata, clust);
 	}
 	return -1;
@@ -520,7 +536,7 @@ static fat_entry_t* fat_dir_expand(fatdata_t *fatdata, unsigned clust) {
 	for (j = 1; j < fatdata->csize; j++) {
 		uint8_t *buf = fat_read_sec(fatdata, fatdata->buf, spos + j);
 		if (!buf) return NULL;
-		for (i = 0; i < 512; i += 32) {
+		for (i = 0; i < 512; i++) {
 			if (!buf[i]) continue;
 			memset(buf, 0, 512);
 			fatdata->flags |= FAT_FLUSH_BUF1;
@@ -535,40 +551,151 @@ static fat_entry_t* fat_dir_expand(fatdata_t *fatdata, unsigned clust) {
 	return (fat_entry_t*)fatdata->buf;
 }
 
-fat_entry_t* fat_create_name(fatdata_t *fatdata, unsigned clust,
-		const char *name) {
-	uint8_t *buf; fat_entry_t *p;
-	uint32_t spos, send, idx, start = 0;
-	unsigned next;
-	uint8_t shortname[11];
-	if (!make_dos_name(name, shortname)) return NULL;
-	FAT_LOG("fat: short name = \"%.11s\"\n", shortname);
+/* Reserve `need` consecutive free directory slots in `clust` (extending the directory if needed).
+   Returns the first sector of the cluster that holds them via *seg and the first slot index via *slot. */
+static int fat_find_slots(fatdata_t *fatdata, unsigned clust, unsigned need, uint32_t *seg, unsigned *slot) {
+	uint32_t spos, send, start = 0;
+	unsigned next, per = fatdata->csize * 16, s, run, s0, hasnext;
+	uint8_t *buf;
+	if (need > per) return 0;
 	for (;;) {
 		if ((spos = clust - 2) >= fatdata->cnum) break;
 		spos = (spos << fatdata->csh) + fatdata->data_seg;
 		send = spos + fatdata->csize;
-		do {
-			buf = fat_read_sec(fatdata, fatdata->buf, spos);
-			for (idx = 0; idx < 16; idx++) {
-				unsigned a;
-				p = (fat_entry_t*)buf + idx;
-				a = p->raw[0];
-				if (!a || a == 0xe5) goto found;
-			}
-		} while (++spos < send);
+		run = 0; s0 = 0;
+		/* a 0x00 slot means "end of directory": it must never sit in front of a following cluster */
+		hasnext = (fat_next_clust(fatdata, clust) - 2) < fatdata->cnum;
+		for (s = 0; s < per; s++) {
+			unsigned a;
+			buf = fat_read_sec(fatdata, fatdata->buf, spos + (s >> 4));
+			if (!buf) return 0;
+			a = buf[(s & 15) << 5];
+			if (!a && hasnext) { buf[(s & 15) << 5] = a = 0xe5; fatdata->flags |= FAT_FLUSH_BUF1; }
+			if (!a || a == 0xe5) { if (!run) s0 = s; if (++run >= need) { *seg = spos; *slot = s0; return 1; } }
+			else run = 0;
+		}
+		(void)send;
+		/* cluster is full for us: turn its unused trailing slots into "deleted" so the 0x00 end marker
+		   does not hide the entries that go into the next cluster */
+		for (s = per - run; s < per; s++) {
+			buf = fat_read_sec(fatdata, fatdata->buf, spos + (s >> 4));
+			if (!buf) return 0;
+			if (!buf[(s & 15) << 5]) { buf[(s & 15) << 5] = 0xe5; fatdata->flags |= FAT_FLUSH_BUF1; }
+		}
+		if (hasnext) { clust = fat_next_clust(fatdata, clust); continue; }
+		/* last cluster is full: add a new one and CLEAN it (it may hold old file data) */
 		next = fat_alloc_clust(fatdata, clust, &start);
-		if (start) goto create;
-		clust = next;
+		if (next - 2 >= fatdata->cnum) return 0;
+		if (!fat_dir_expand(fatdata, next)) return 0;
+		fatdata->flags |= FAT_FLUSH_BUF1;
+		*seg = ((next - 2) << fatdata->csh) + fatdata->data_seg; *slot = 0;
+		return 1;
 	}
-	return NULL;
+	return 0;
+}
 
-create:
-	p = fat_dir_expand(fatdata, next);
-	if (!p) return p;
-found:
-	FAT_LOG("fat: new entry " ENTRY_FMT "\n", ENTRY_POS(p));
+static fat_entry_t* fat_slot(fatdata_t *fatdata, uint32_t seg, unsigned slot) {
+	uint8_t *buf = fat_read_sec(fatdata, fatdata->buf, seg + (slot >> 4));
+	if (!buf) return NULL;
+	return (fat_entry_t*)buf + (slot & 15);
+}
+
+static int lfn_char_ok(unsigned c) { return c >= 32 && c < 127 && !strchr("\\/:*?\"<>|", c); }
+
+static void sn_to_str(const uint8_t *sn, char *out) {
+	int i, n = 0;
+	for (i = 0; i < 8 && sn[i] != ' '; i++) out[n++] = sn[i];
+	if (sn[8] != ' ') { out[n++] = '.'; for (i = 8; i < 11 && sn[i] != ' '; i++) out[n++] = sn[i]; }
+	out[n] = 0;
+}
+
+fat_entry_t* fat_create_name(fatdata_t *fatdata, unsigned clust,
+		const char *name) {
+	uint8_t sn[11], chk;
+	unsigned len = (unsigned)strlen(name), nl, i, need, slot, k, haslower = 0;
+	uint32_t seg;
+	fat_entry_t *p;
+	char tmp[16];
+	if (!len || len > 104) return NULL;
+	for (i = 0; i < len; i++) {
+		if (!lfn_char_ok((uint8_t)name[i])) return NULL;
+		if (name[i] - 'a' < 26u) haslower = 1;
+	}
+	if (len && (name[len - 1] == ' ' || name[len - 1] == '.' || name[0] == ' ')) return NULL;
+	if (make_dos_name(name, sn) && !haslower) {
+		/* plain upper-case 8.3 name: single entry */
+		if (!fat_find_slots(fatdata, clust, 1, &seg, &slot)) return NULL;
+		p = fat_slot(fatdata, seg, slot);
+		if (!p) return NULL;
+		memset(p->raw, 0, 32);
+		memcpy(p->raw, sn, 11);
+		fatdata->flags |= FAT_FLUSH_BUF1;
+		return p;
+	}
+	/* long name: pick a free short name */
+	{
+		int found = 0, ok = make_dos_name(name, sn);
+		if (ok) { sn_to_str(sn, tmp); if (!fat_find_name(fatdata, clust, tmp, -1)) found = 1; }
+		if (!found) {
+			static const uint8_t allowed[] = {
+				0,0,0,0, 0xfb,0x23,0xff,0x03,
+				0xff,0xff,0xff,0xc7, 0xff,0xff,0xff,0x6f };
+			const char *dot = strrchr(name, '.');
+			char base[9]; unsigned bl = 0, el = 0; uint8_t ext[3];
+			for (i = 0; i < len; i++) {
+				unsigned c = (uint8_t)name[i];
+				if (dot && name + i == dot) break;
+				if (c - 'a' < 26u) c -= 32;
+				if (c == ' ' || c == '.' || !(allowed[c >> 3] >> (c & 7) & 1)) continue;
+				if (bl < 8) base[bl++] = c;
+			}
+			if (dot) for (i = (unsigned)(dot - name) + 1; i < len && el < 3; i++) {
+				unsigned c = (uint8_t)name[i];
+				if (c - 'a' < 26u) c -= 32;
+				if (c == ' ' || !(allowed[c >> 3] >> (c & 7) & 1)) continue;
+				ext[el++] = c;
+			}
+			if (!bl) { memcpy(base, "FILE", 4); bl = 4; }
+			for (k = 1; k < 1000 && !found; k++) {
+				char suf[5]; unsigned sl = 0, b2 = bl, t = k;
+				char dg[4]; int dn = 0;
+				while (t) { dg[dn++] = '0' + t % 10; t /= 10; }
+				suf[sl++] = '~'; while (dn) suf[sl++] = dg[--dn];
+				if (b2 > 8 - sl) b2 = 8 - sl;
+				memset(sn, ' ', 11);
+				memcpy(sn, base, b2); memcpy(sn + b2, suf, sl); memcpy(sn + 8, ext, el);
+				sn_to_str(sn, tmp);
+				if (!fat_find_name(fatdata, clust, tmp, -1)) found = 1;
+			}
+			if (!found) return NULL;
+		}
+	}
+	chk = 0;
+	for (i = 0; i < 11; i++) chk = (uint8_t)(((chk & 1) << 7) + (chk >> 1) + sn[i]);
+	nl = (len + 12) / 13;
+	need = nl + 1;
+	if (!fat_find_slots(fatdata, clust, need, &seg, &slot)) return NULL;
+	for (i = 0; i < nl; i++) {
+		unsigned order = nl - i;           /* write highest sequence first */
+		static const uint8_t pos[13] = { 1,3,5,7,9, 14,16,18,20,22,24, 28,30 };
+		unsigned base = (order - 1) * 13, j;
+		p = fat_slot(fatdata, seg, slot + i);
+		if (!p) return NULL;
+		memset(p->raw, 0xff, 32);
+		p->raw[0] = order | (order == nl ? 0x40 : 0);
+		p->raw[11] = 0x0f; p->raw[12] = 0; p->raw[13] = chk;
+		p->raw[26] = 0; p->raw[27] = 0;
+		for (j = 0; j < 13; j++) {
+			unsigned idx = base + j, c;
+			if (idx < len) c = (uint8_t)name[idx]; else if (idx == len) c = 0; else c = 0xffff;
+			p->raw[pos[j]] = c & 0xff; p->raw[pos[j] + 1] = c >> 8;
+		}
+		fatdata->flags |= FAT_FLUSH_BUF1;
+	}
+	p = fat_slot(fatdata, seg, slot + nl);
+	if (!p) return NULL;
 	memset(p->raw, 0, 32);
-	memcpy(p->raw, shortname, 11);
+	memcpy(p->raw, sn, 11);
 	fatdata->flags |= FAT_FLUSH_BUF1;
 	return p;
 }
@@ -608,10 +735,10 @@ end:
 	return clust;
 }
 
-void fat_delete_entry(fatdata_t *fatdata, fat_entry_t *p) {
+static void fat_delete_entry2(fatdata_t *fatdata, fat_entry_t *p, int keep) {
 	unsigned clust = fat_entry_clust(p);
 	uint32_t prev[2], chk, seq, n;
-	if (clust) fat_free_chain(fatdata, clust, 0);
+	if (clust && !keep) fat_free_chain(fatdata, clust, 0);
 	FAT_LOG("fat: delete entry " ENTRY_FMT "\n", ENTRY_POS(p));
 
 	chk = fat_sfn_checksum(p);
@@ -658,6 +785,44 @@ found:
 	FAT_LOG("fat: last LFN seq: 0x%02x\n", seq);
 end:
 	fat_flush_buf1(fatdata);
+}
+
+void fat_delete_entry(fatdata_t *fatdata, fat_entry_t *p) {
+	fat_delete_entry2(fatdata, p, 0);
+}
+
+/* Move/rename without copying data: new 8.3 entry in dstdir pointing to the same clusters,
+   then drop the old entry (and its LFN entries) without freeing the chain. */
+int fat_move_entry(fatdata_t *fatdata, const char *src, unsigned dstdir, const char *newname) {
+	fat_entry_t *p, *np, e;
+	unsigned c;
+	p = fat_find_path(fatdata, src);
+	if (!p) return -1;
+	e = *p;
+	if (fat_find_name(fatdata, dstdir, newname, -1)) return -2;
+	np = fat_create_name(fatdata, dstdir, newname);
+	if (!np) return -3;
+	{ uint8_t nm[11]; memcpy(nm, np->raw, 11); memcpy(np->raw, e.raw, 32); memcpy(np->raw, nm, 11); }
+	fatdata->flags |= FAT_FLUSH_BUF1;
+	fat_flush_buf1(fatdata);
+	p = fat_find_path(fatdata, src);
+	if (!p) return -4;
+	fat_delete_entry2(fatdata, p, 1);
+	fat_flush_buf1(fatdata);
+	c = fat_entry_clust(&e);
+	if ((e.entry.attr & FAT_ATTR_DIR) && c) {
+		uint32_t sec = ((c - 2) << fatdata->csh) + fatdata->data_seg;
+		uint8_t *b = fat_read_sec(fatdata, fatdata->buf, sec);
+		if (b) {
+			fat_entry_t *dd = (fat_entry_t*)b + 1;
+			unsigned par = dstdir == fatdata->root ? 0 : dstdir;
+			dd->entry.clust_hi = par >> 16; dd->entry.clust_lo = par;
+			fatdata->flags |= FAT_FLUSH_BUF1;
+		}
+	}
+	fat_flush_buf1(fatdata);
+	fat_flush_buf2(fatdata);
+	return 0;
 }
 
 static int fat_rmdir_check_cb(void *cbdata, fat_entry_t *p) {

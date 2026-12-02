@@ -583,6 +583,7 @@ void sys_wait_refresh(void) {
 	LCDC_BASE->irq.clr |= mask;
 }
 
+
 static void lcd_init(const lcd_config_t *lcd) {
 	unsigned w = lcd->width, h = lcd->height, x2, y2, w2, h2;
 	unsigned rotate, mac_arg;
@@ -774,6 +775,75 @@ static void lcdc_init(void) {
 	lcdc->img.size_xy = w2 | h2 << 16;
 	lcdc->img.disp_xy = ((w - w2) >> 1) | ((h - h2) >> 1) << 16;
 }
+
+#ifdef FPJVM_HOOKS
+/* On SPI panels the LCDC refresh leaves the SPI block in "pixel" mode (17-bit words, TX hold).
+   Commands need the plain 8-bit mode, so switch to it and back around every command. */
+static spi_base_t *spi_cmd_enter(void) {
+	spi_base_t *spi = (spi_base_t*)sys_data.spi;
+	uint32_t t;
+	if (!spi) return 0;
+	for (t = 0; t < 1000000 && (spi->sts2 & 1 << 8); t++);	// BUSY
+	spi->ctl7 &= ~((1 << 14) | 0x80);
+	spi_set_chnl_len(spi, 8);
+	return spi;
+}
+static void spi_cmd_leave(spi_base_t *spi) {
+	if (!spi) return;
+	spi_set_mode(spi, sys_data.spi_mode);
+	spi_set_chnl_len(spi, 8);
+	spi_refresh_init(sys_data.spi);
+}
+/* Read back n-1 parameter bytes of a command (bounded waits; returns 0xffffffff on timeout). */
+uint32_t sys_lcd_read(int cmd, unsigned n) {
+	spi_base_t *spi;
+	uint32_t ret = 0, t, w[4]; unsigned i, words = n > 1 ? n - 1 : 1;
+	if (!sys_data.spi) return lcd_cmdret(cmd, n);
+	if (words > 4) words = 4;
+	spi = spi_cmd_enter();
+	spi_set_chnl_len(spi, 16);
+	spi_set_mode(spi, sys_data.spi_mode < 3 ? 5 : 6);
+	spi_set_s3w_rd_strt(spi, 7);
+	spi_set_rtx_mode(spi, 3);
+	spi_set_spi_cd_bit(spi, 0);
+	spi_set_tx_len(spi, words, 0);
+	spi_set_rx_len(spi, words, 0);
+	spi_set_ctl12_tx_rx(spi);
+	spi->txd = cmd << 8;
+	for (i = 1; i < words; i++) spi->txd = 0;
+	for (t = 0; t < 2000000 && !(spi->int_raw & 1 << 8); t++);
+	if (t >= 2000000) { spi_cmd_leave(spi); return 0xffffffff; }
+	spi->int_clr |= 1 << 8;
+	for (i = 0; i < words; i++) {
+		for (t = 0; t < 2000000 && (spi->sts2 & 1 << 5); t++);	// RXF_REAL_EMPTY
+		if (t >= 2000000) { spi_cmd_leave(spi); return 0xffffffff; }
+		w[i] = spi->txd;
+	}
+	for (i = 0; i < words; i++) ret = ret << 8 | (w[i] & 0xff);
+	spi_cmd_leave(spi);
+	return ret;
+}
+static void lcd_setup_fix(void);
+void sys_lcd_write(int cmd, const uint8_t *d, unsigned n) {
+	uint8_t b[40]; unsigned i;
+	spi_base_t *spi;
+	if (n > 32) n = 32;
+	b[0] = 0x80 | n; b[1] = cmd;
+	for (i = 0; i < n; i++) b[2 + i] = d[i];
+	b[2 + n] = 0;
+	lcd_setup_fix();
+	spi = spi_cmd_enter();
+	lcm_exec(b);
+	spi_cmd_leave(spi);
+}
+void keytrn_init(void);
+/* Runtime rotation for fpjvm: same effect as --rotate scr,key but after start-up.
+   Only the memory-access/window commands and the LCDC geometry are redone. */
+static void lcd_setup_fix(void) {
+	if (sys_data.spi) lcd_setup.send = spi_send;
+	else { lcm_config_addr(sys_data.lcd_cs); lcd_setup.send = lcm_send; }
+}
+#endif
 
 void sys_framebuffer(void *base) {
 	struct sys_display *disp = &sys_data.display;

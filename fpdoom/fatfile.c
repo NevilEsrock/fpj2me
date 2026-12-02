@@ -234,6 +234,19 @@ fatfile_t *fat_fopen(const char *name, const char *mode) {
 	return f;
 }
 
+/* Create one directory (parent must exist). Returns 1 if it exists afterwards. */
+int fat_mkdir(const char *name) {
+	fatdata_t *fatdata = &fatdata_glob;
+	fat_entry_t *p = fat_find_path(fatdata, name);
+	if (p) return (p->entry.attr & FAT_ATTR_DIR) != 0;
+#if FAT_WRITE
+	if (!fatdata->lastname) return 0;
+	return fat_make_dir(fatdata, fatdata->lastdir, fatdata->lastname) != FAT_CLUST_ERR;
+#else
+	return 0;
+#endif
+}
+
 int fat_fclose(fatfile_t *f) {
 	if (!f) return EOF;
 #if FAT_WRITE

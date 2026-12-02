@@ -97,6 +97,7 @@ unsigned fat_make_dir(fatdata_t *fatdata, unsigned clust,
 		const char *name);
 void fat_delete_entry(fatdata_t *fatdata, fat_entry_t *p);
 int fat_rmdir_check(fatdata_t *fatdata, unsigned clust);
+int fat_move_entry(fatdata_t *fatdata, const char *src, unsigned dstdir, const char *newname);
 #endif
 
 static inline
