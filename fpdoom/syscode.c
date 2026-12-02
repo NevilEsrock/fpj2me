@@ -794,35 +794,6 @@ static void spi_cmd_leave(spi_base_t *spi) {
 	spi_set_chnl_len(spi, 8);
 	spi_refresh_init(sys_data.spi);
 }
-/* Read back n-1 parameter bytes of a command (bounded waits; returns 0xffffffff on timeout). */
-uint32_t sys_lcd_read(int cmd, unsigned n) {
-	spi_base_t *spi;
-	uint32_t ret = 0, t, w[4]; unsigned i, words = n > 1 ? n - 1 : 1;
-	if (!sys_data.spi) return lcd_cmdret(cmd, n);
-	if (words > 4) words = 4;
-	spi = spi_cmd_enter();
-	spi_set_chnl_len(spi, 16);
-	spi_set_mode(spi, sys_data.spi_mode < 3 ? 5 : 6);
-	spi_set_s3w_rd_strt(spi, 7);
-	spi_set_rtx_mode(spi, 3);
-	spi_set_spi_cd_bit(spi, 0);
-	spi_set_tx_len(spi, words, 0);
-	spi_set_rx_len(spi, words, 0);
-	spi_set_ctl12_tx_rx(spi);
-	spi->txd = cmd << 8;
-	for (i = 1; i < words; i++) spi->txd = 0;
-	for (t = 0; t < 2000000 && !(spi->int_raw & 1 << 8); t++);
-	if (t >= 2000000) { spi_cmd_leave(spi); return 0xffffffff; }
-	spi->int_clr |= 1 << 8;
-	for (i = 0; i < words; i++) {
-		for (t = 0; t < 2000000 && (spi->sts2 & 1 << 5); t++);	// RXF_REAL_EMPTY
-		if (t >= 2000000) { spi_cmd_leave(spi); return 0xffffffff; }
-		w[i] = spi->txd;
-	}
-	for (i = 0; i < words; i++) ret = ret << 8 | (w[i] & 0xff);
-	spi_cmd_leave(spi);
-	return ret;
-}
 static void lcd_setup_fix(void);
 void sys_lcd_write(int cmd, const uint8_t *d, unsigned n) {
 	uint8_t b[40]; unsigned i;
@@ -836,9 +807,7 @@ void sys_lcd_write(int cmd, const uint8_t *d, unsigned n) {
 	lcm_exec(b);
 	spi_cmd_leave(spi);
 }
-void keytrn_init(void);
-/* Runtime rotation for fpjvm: same effect as --rotate scr,key but after start-up.
-   Only the memory-access/window commands and the LCDC geometry are redone. */
+/* Make sure the command path (SPI or parallel) is selected, so sys_lcd_write works after start-up. */
 static void lcd_setup_fix(void) {
 	if (sys_data.spi) lcd_setup.send = spi_send;
 	else { lcm_config_addr(sys_data.lcd_cs); lcd_setup.send = lcm_send; }
