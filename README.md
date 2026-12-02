@@ -1,9 +1,7 @@
 # fpj2me
 
-A J2ME (CLDC/MIDP) virtual machine, and a file manager, for Unisoc/Spreadtrum SC6531E feature phones
-(ARM926EJ-S, ~100 MHz, no FPU, 240x320 LCD, keypad), running on the [FPDoom](https://github.com/ilyakurdyukov/fpdoom) platform.
-
-This repository is a fork of FPDoom by Ilya Kurdyukov, reduced to the platform code the two programs need. Public domain, see [LICENSE](LICENSE) and [CREDITS.md](CREDITS.md).
+A J2ME virtual machine, and a file manager, for Unisoc/Spreadtrum SC6531E feature phones
+, run using the [FPDoom](https://github.com/ilyakurdyukov/fpdoom) platform.
 
 ## Contents
 
@@ -32,4 +30,4 @@ See [BUILDING.md](BUILDING.md). Supported phones and the platform's general beha
 
 ## Differences from upstream FPDoom in the platform code
 
-Added FAT rename/move and extra FAT handling (`microfat.c`, `fatfile.c`), and LCD command read/write hooks (`syscode.c`, enabled with `-DFPJVM_HOOKS`). Everything for other games and emulators was removed.
+Added FAT rename/move and extra FAT handling (`microfat.c`, `fatfile.c`), and LCD command read/write hooks (`syscode.c`, enabled with `-DFPJVM_HOOKS`).
