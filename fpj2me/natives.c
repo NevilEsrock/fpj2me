@@ -192,6 +192,25 @@ static void n_cls_newInstance(slot_t *a) {
 }
 static void n_str_intern(slot_t *a) { a[0] = (slot_t)str_intern((ref_t)a[0]); }
 
+/* java.util.Vector hot accessors as natives: no monitor enter/exit and no frame for a field read */
+static int vec_ed = -1, vec_ec;
+static int vec_init(void) {
+    Class *c = class_find("java/util/Vector"); Field *f;
+    if (!c) return 0;
+    f = class_find_field(c, "elementData", "[Ljava/lang/Object;"); if (!f) return 0; vec_ed = f->slot;
+    f = class_find_field(c, "elementCount", "I"); if (!f) return 0; vec_ec = f->slot;
+    return 1;
+}
+static void n_vec_size(slot_t *a) {
+    if (vec_ed < 0 && !vec_init()) { vm_throw("java/lang/InternalError", "Vector"); return; }
+    a[0] = OW((ref_t)a[0])[vec_ec];
+}
+static void n_vec_elementAt(slot_t *a) {
+    if (vec_ed < 0 && !vec_init()) { vm_throw("java/lang/InternalError", "Vector"); return; }
+    const uint32_t *v = OW((ref_t)a[0]); int32_t i = (int32_t)a[1], n = (int32_t)v[vec_ec];
+    if (i >= n || i < 0) { char b[40]; snprintf(b, sizeof b, "%d >= %d", i, n); vm_throw("java/lang/ArrayIndexOutOfBoundsException", b); return; }
+    a[0] = OW((ref_t)v[vec_ed])[2 + i];
+}
 static void n_sys_arraycopy(slot_t *a) {
     ref_t src = (ref_t)a[0], dst = (ref_t)a[2]; int32_t sp = a[1], dp = a[3], n = a[4];
     if (!src || !dst) { vm_throw("java/lang/NullPointerException", NULL); return; }
@@ -274,6 +293,8 @@ static void n_ps_write(slot_t *a) {
 
 static const struct { const char *key; native_fn fn; } native_tab[] = {
     { "java/lang/Object.hashCode()I", n_obj_hashCode },
+    { "java/util/Vector.size()I", n_vec_size },
+    { "java/util/Vector.elementAt(I)Ljava/lang/Object;", n_vec_elementAt },
     { "java/lang/Object.getClass()Ljava/lang/Class;", n_obj_getClass },
     { "java/lang/Object.clone()Ljava/lang/Object;", n_obj_clone },
     { "java/lang/Class.res0(Ljava/lang/String;)[B", n_cls_res0 },
@@ -314,7 +335,7 @@ static int ifld(const char *cls, const char *fld) {
     for (int i = 0; i < c->nfields; i++) if (!(c->fields[i].access & ACC_STATIC) && !strcmp(c->fields[i].name, fld) && !strcmp(c->fields[i].desc, "I")) return c->fields[i].slot;
     return -1;
 }
-/* 3D game: dt.a(J)I  fixed-point (20.12) square root, 31 Newton-like steps */
+/* Deep 3D (Nokia): dt.a(J)I  fixed-point (20.12) square root, 31 Newton-like steps */
 static void i_dt_sqrt(slot_t *a) {
     int64_t L = A64(a); uint64_t g; int32_t s;
     if (L == 0) { a[0] = 0; return; }
@@ -328,7 +349,7 @@ static void i_dt_sqrt(slot_t *a) {
     }
     a[0] = (slot_t)(uint32_t)g;
 }
-/* 3D game: dt.d(I)I  fast inverse square root, one Newton step, abs() of the result */
+/* Deep 3D: dt.d(I)I  fast inverse square root, one Newton step, abs() of the result */
 static void i_dt_rsqrt(slot_t *a) {
     int32_t x = (int32_t)a[0], half = x >> 1;
     float f = (float)x * 0x1p-12f;
@@ -341,7 +362,7 @@ static void i_dt_rsqrt(slot_t *a) {
     int32_t r = (int32_t)((uint32_t)y * (uint32_t)(6144 - t)) >> 12;
     a[0] = (slot_t)(uint32_t)(r < 0 ? (int32_t)(0u - (uint32_t)r) : r);
 }
-/* 3D game: bn.a(Lx;Lx;)Lx;  3x4 fixed-point transform of a vector */
+/* Deep 3D: bn.a(Lx;Lx;)Lx;  3x4 fixed-point transform of a vector */
 static int bn_s[15], x_s[3];
 static void i_bn_xform(slot_t *a) {
     static int init = 0;
@@ -365,10 +386,37 @@ static void i_bn_xform(slot_t *a) {
     O[x_s[0]] = (uint32_t)r0; O[x_s[1]] = (uint32_t)r1; O[x_s[2]] = (uint32_t)r2;
     a[0] = a[2];
 }
+/* Line-segment intersection test used by track/wall collision loops: float parameter t of the first segment, or -1.
+   Same float operations in the same order as the bytecode, so results are bit-identical.  The two divisions are skipped
+   when the quotient is certainly outside 0..1 (|numerator| >= 2*|denominator|, compared on the float bit patterns). */
+typedef union { float f; uint32_t u; } fbits;
+static void i_seg_isect(slot_t *a) {
+    fbits p[8], d, tn, un, r; int i;
+    for (i = 0; i < 8; i++) p[i].u = a[i];
+    float f0 = p[0].f, f1 = p[1].f, f2 = p[2].f, f3 = p[3].f, f4 = p[4].f, f5 = p[5].f, f6 = p[6].f, f7 = p[7].f;
+    float m1 = f7 - f5, m2 = f2 - f0, m3 = f6 - f4, m4 = f3 - f1;
+    float p1 = m1 * m2, p2 = m3 * m4;
+    d.f = p1 - p2;
+    if (d.f == 0.0f) { r.f = -1.0f; a[0] = r.u; return; }
+    float n1 = f1 - f5, n2 = f0 - f4;
+    float q1 = m3 * n1, q2 = m1 * n2;
+    tn.f = q1 - q2;
+    uint32_t da = d.u & 0x7fffffffu, ta = tn.u & 0x7fffffffu;
+    int dnorm = da >= 0x00800000u && da < 0x7f000000u;
+    if (dnorm && ta <= 0x7f800000u && ta >= da + 0x00800000u) { r.f = -1.0f; a[0] = r.u; return; }
+    float q3 = m2 * n1, q4 = m4 * n2;
+    un.f = q3 - q4;
+    ta = un.u & 0x7fffffffu;
+    if (dnorm && ta <= 0x7f800000u && ta >= da + 0x00800000u) { r.f = -1.0f; a[0] = r.u; return; }
+    float t = tn.f / d.f, u = un.f / d.f;
+    if (t >= 0.0f && t <= 1.0f && u >= 0.0f && u <= 1.0f) r.f = t; else r.f = -1.0f;
+    a[0] = r.u;
+}
 static const struct { const char *cls, *name, *desc; uint32_t len, hash; native_fn fn; } intr_tab[] = {
     { "dt", "a", "(J)I",       89, 3874921321u, i_dt_sqrt },
     { "dt", "d", "(I)I",       55, 1280838234u, i_dt_rsqrt },
     { "bn", "a", "(Lx;Lx;)Lx;", 249, 1022653626u, i_bn_xform },
+    { "baltorogames/a/c", "a", "(FFFFFFFF)F", 109, 2681964199u, i_seg_isect },
     { NULL, NULL, NULL, 0, 0, NULL }
 };
 native_fn intrinsic_lookup(const char *cls, const char *name, const char *desc, const uint8_t *code, uint32_t len) {

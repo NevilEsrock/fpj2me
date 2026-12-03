@@ -34,14 +34,11 @@ public class Vector {
             elementData = a;
         }
     }
-    public synchronized int size() { return elementCount; }
+    public native int size();
     public synchronized boolean isEmpty() { return elementCount == 0; }
     public synchronized void addElement(Object o) { grow(elementCount + 1); elementData[elementCount++] = o; }
     public boolean add(Object o) { addElement(o); return true; }
-    public synchronized Object elementAt(int i) {
-        if (i >= elementCount || i < 0) throw new ArrayIndexOutOfBoundsException(i + " >= " + elementCount);
-        return elementData[i];
-    }
+    public native Object elementAt(int i);
     public Object get(int i) { return elementAt(i); }
     public synchronized void setElementAt(Object o, int i) {
         if (i >= elementCount || i < 0) throw new ArrayIndexOutOfBoundsException(i + " >= " + elementCount);
