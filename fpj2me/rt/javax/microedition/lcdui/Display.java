@@ -54,6 +54,7 @@ public class Display implements Runnable {
     public static int fpScreenH() { return Gfx.screenH(); }
     public static void fpPresent(Image im) { present(im); }
     static void present(Image im) {
+        Gfx.swapFrame(Image.clock);
         for (;;) {
             int w = Gfx.present(im.pix, im.w, im.h);
             if (w <= 0) break;

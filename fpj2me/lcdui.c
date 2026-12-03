@@ -227,7 +227,7 @@ static void g_poly(slot_t *a) {
             cr[k] = q;
         }
         for (int i = 0; i + 1 < nc; i += 2) {
-            int64_t xl = cr[i], xr = cr[i + 1];   /* inclusive right edge (inclusive, as MIDP specifies) */
+            int64_t xl = cr[i], xr = cr[i + 1];   /* inclusive right edge (Nokia style) */
             if (xl < cx0) xl = cx0;
             if (xr >= cx1) xr = cx1 - 1;
             for (px_t *q = p + y * stride + xl, *e = p + y * stride + xr; q <= e; q++) putpx(q, c);
@@ -578,6 +578,7 @@ flip:
         if (!t0) t0 = t;
         if (t - t0 >= 5000) { printf("[fpjvm] %d frames in %d ms = %d.%d fps, heap free %u KB", n, (int)(t - t0), (int)(n * 1000 / (t - t0)), (int)(n * 10000 / (t - t0) % 10), (unsigned)(heap_free_bytes() >> 10));
         { static unsigned l_i, l_g, l_n; unsigned ci = pf_idle_ms, cg = pf_gc_ms, cn = pf_n3_ms; printf("  | per window: idle %u ms, GC %u ms, N3.render %u ms", ci - l_i, cg - l_g, cn - l_n); l_i = ci; l_g = cg; l_n = cn; }
+        { extern int swap_on; extern unsigned swap_stats(unsigned *, unsigned *); if (swap_on) { unsigned r, rk, e = swap_stats(&r, &rk); printf("  | swap: %u evicted, %u restored (%u KB)", e, r, rk); } }
         printf("\n"); fflush(stdout); t0 = t; n = 0; }
     }
     return 0;
@@ -682,7 +683,8 @@ static void g_fsExists(slot_t *a) {
 
 /* ---- optional swap file: immutable Images (decoded PNGs) are moved out of the Java heap when it runs full ---- */
 int swap_on = 0; char swap_path[96] = "fpjvm.swp"; uint32_t swap_cap = 4096u * 1024;
-static FILE *swf; static uint32_t swf_end, swf_nev; static int swf_bad;
+static FILE *swf; static uint32_t swf_end, swf_nev, swf_nrest, swf_restkb; static int swf_bad;
+static int32_t sw_prev1, sw_prev2;   /* Image.clock at the start of the last two frames: pictures used since then are the working set */
 static Class *img_cls; static int f_w, f_h, f_pix, f_alpha, f_mut, f_swp, f_lru, f_swa;
 typedef struct { ref_t o; int32_t lru; uint32_t sz; } swcand;
 static swcand sw_c[192]; static int sw_n; static int32_t sw_max;
@@ -711,9 +713,13 @@ static int swap_evict(uint32_t need) {
     }
     sw_n = 0; sw_max = 0; heap_each(sw_scan, NULL);
     while (freed < goal) {
-        int best = -1, i;
-        for (i = 0; i < sw_n; i++)
-            if (sw_c[i].o && sw_c[i].lru <= sw_max - 3 && (best < 0 || sw_c[i].lru < sw_c[best].lru)) best = i;
+        int best = -1, i, pass;
+        /* least recently used first; pictures drawn in the last two frames go only when nothing older is left */
+        for (pass = 0; pass < 3 && best < 0; pass++) {
+            int32_t thr = pass == 0 ? sw_prev2 : pass == 1 ? sw_prev1 : sw_max - 3;
+            for (i = 0; i < sw_n; i++)
+                if (sw_c[i].o && sw_c[i].lru <= thr && (best < 0 || sw_c[i].lru < sw_c[best].lru)) best = i;
+        }
         if (best < 0) break;
         { uint32_t *o = OW(sw_c[best].o); uint32_t n = o[f_w] * o[f_h], hasa = o[f_alpha] != 0;
           sw_c[best].o = 0;
@@ -734,12 +740,16 @@ static void g_swapRead(slot_t *a) {
     uint32_t n = (uint32_t)ALEN(p);
     if (!swf) { vm_throw("java/lang/OutOfMemoryError", NULL); return; }
     fseek(swf, off, SEEK_SET);
-    if (fread(ARR16(p), 2, n, swf) != n || (al && fread(ARR8(al), 1, n, swf) != n)) { vm_throw("java/lang/OutOfMemoryError", NULL); return; }
+    if (fread(ARR16(p), 2, n, swf) != n || (al && fread(ARR8(al), 1, n, swf) != n)) { fprintf(stderr, "[swap] read failed at %u\n", off); vm_throw("java/lang/OutOfMemoryError", NULL); return; }
+    swf_nrest++; swf_restkb += (n * (al ? 3 : 2)) >> 10;
 }
+static void g_swapFrame(slot_t *a) { sw_prev2 = sw_prev1; sw_prev1 = (int32_t)a[0]; }
+unsigned swap_stats(unsigned *rest, unsigned *restkb) { unsigned e = swf_nev; *rest = swf_nrest; *restkb = swf_restkb; swf_nev = 0; swf_nrest = 0; swf_restkb = 0; return e; }
 void swap_setup(void) { if (swap_on) heap_evict_hook = swap_evict; }
 
 struct { const char *key; native_fn fn; } gfx_natives[] = {
     { "javax/microedition/lcdui/Gfx.swapRead(I[S[B)V", g_swapRead },
+    { "javax/microedition/lcdui/Gfx.swapFrame(I)V", g_swapFrame },
 #define G "javax/microedition/lcdui/Gfx."
     { G "fillRect([SIIIIII)V", g_fillRect },
     { G "line([SIIIIIIIIIII)V", g_line },

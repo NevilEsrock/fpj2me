@@ -17,6 +17,7 @@ final class Gfx {
     static native int pngInfo(byte[] d, int off, int len, int[] out);
     static native int pngDecode(byte[] d, int off, int len, short[] pix, byte[] alpha);
     static native void swapRead(int off, short[] p, byte[] a);
+    static native void swapFrame(int clock);
     static native int present(short[] pix, int w, int h);
     static native int pollKey();
     static native int screenW();
