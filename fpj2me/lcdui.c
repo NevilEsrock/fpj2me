@@ -380,7 +380,7 @@ static void g_fontInfo(slot_t *a) { const FontData *f = fd(a[0]); a[0] = a[1] ==
 
 /* ---------------------------------------------------------------- PNG */
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | p[1] << 16 | p[2] << 8 | p[3]; }
-typedef struct { uint32_t w, h; int depth, ctype, interlace, alpha; uint8_t pal[256][3], trns[256]; int ntrns, npal; int key, kr, kg, kb; int haskey; const uint8_t *idat[64]; uint32_t idatlen[64]; int nidat; uint32_t idatsum; } Png;
+typedef struct { uint32_t w, h; int depth, ctype, interlace, alpha; uint8_t pal[256][3], trns[256]; int ntrns, npal; int key, kr, kg, kb; int haskey; int nidat; uint32_t idatsum; } Png;
 static int png_parse(Png *P, const uint8_t *d, uint32_t n) {
     static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 13, 10, 26, 10 };
     if (n < 33 || memcmp(d, sig, 8)) return 0;
@@ -396,7 +396,7 @@ static int png_parse(Png *P, const uint8_t *d, uint32_t n) {
             else if (P->ctype == 0 && len >= 2) { P->key = c[0] << 8 | c[1]; P->haskey = 1; P->alpha = 1; }
             else if (P->ctype == 2 && len >= 6) { P->kr = c[0] << 8 | c[1]; P->kg = c[2] << 8 | c[3]; P->kb = c[4] << 8 | c[5]; P->haskey = 1; P->alpha = 1; }
         }
-        else if (!memcmp(t, "IDAT", 4)) { if (P->nidat < 64) { P->idat[P->nidat] = c; P->idatlen[P->nidat++] = len; P->idatsum += len; } }
+        else if (!memcmp(t, "IDAT", 4)) { P->nidat++; P->idatsum += len; }   /* any number of chunks: they are concatenated again at decode time */
         else if (!memcmp(t, "IEND", 4)) break;
         p += 12 + len;
     }
@@ -446,7 +446,15 @@ static void g_pngDecode(slot_t *a) {
         }
         if (!z || !raw) goto done;
         uint32_t zp = 0;
-        for (int i = 0; i < P->nidat; i++) { memcpy(z + zp, P->idat[i], P->idatlen[i]); zp += P->idatlen[i]; }
+        {   /* walk the chunks again and join the IDAT data (png_parse already checked the chunk lengths) */
+            const uint8_t *d = ARR8(a[0]) + off; uint32_t q = 8, nn = (uint32_t)len;
+            while (q + 12 <= nn) {
+                uint32_t cl = be32(d + q);
+                if (!memcmp(d + q + 4, "IDAT", 4)) { memcpy(z + zp, d + q + 8, cl); zp += cl; }
+                else if (!memcmp(d + q + 4, "IEND", 4)) break;
+                q += 12 + cl;
+            }
+        }
         if (zp < 6 || res_inflate(z + 2, zp - 2, raw, rawlen)) goto done;
         px_t *pix = ARR16(a[3]); uint8_t *al = (a[4] && P->alpha) ? ARR8(a[4]) : NULL;
         uint8_t *rp = raw;

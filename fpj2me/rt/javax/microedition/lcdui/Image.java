@@ -35,14 +35,19 @@ public class Image {
         return b;
     }
     public static Image createImage(InputStream in) throws IOException { byte[] d = readAll(in); return createImage(d, 0, d.length); }
+    private static String describe(byte[] d, int off, int len) {
+        StringBuffer sb = new StringBuffer(" (len ").append(len).append(", data");
+        for (int i = 0; i < 12 && i < len && off + i < d.length; i++) { int v = d[off + i] & 255; sb.append(' ').append(Integer.toHexString(v + 256).substring(1)); }
+        return sb.append(')').toString();
+    }
     public static Image createImage(byte[] d, int off, int len) {
         if (d == null) throw new NullPointerException();
         int[] info = new int[3];
-        if (Gfx.pngInfo(d, off, len, info) == 0) throw new IllegalArgumentException("unsupported image format");
+        if (Gfx.pngInfo(d, off, len, info) == 0) throw new IllegalArgumentException("unsupported image format" + describe(d, off, len));
         Image i = new Image(); i.w = info[0]; i.h = info[1];
         i.pix = new short[i.w * i.h];
         if (info[2] != 0) i.alpha = new byte[i.w * i.h];
-        if (Gfx.pngDecode(d, off, len, i.pix, i.alpha) == 0) throw new IllegalArgumentException("bad image data");
+        if (Gfx.pngDecode(d, off, len, i.pix, i.alpha) == 0) throw new IllegalArgumentException("bad image data" + describe(d, off, len) + " " + info[0] + "x" + info[1]);
         i.lru = ++clock;
         return i;
     }

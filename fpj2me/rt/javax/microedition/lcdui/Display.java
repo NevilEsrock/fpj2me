@@ -69,7 +69,7 @@ public class Display implements Runnable {
             while ((k = Gfx.pollKey()) >= 0) {
                 did = true;
                 Displayable c = current;
-                try { if (c != null) c.keyEvent((k >> 1) - 512, (k & 1) != 0); } catch (Throwable t) { report(t); }
+                try { if (c != null) synchronized (this) { c.keyEvent((k >> 1) - 512, (k & 1) != 0); } } catch (Throwable t) { report(t); }
             }
             Runnable r = null;
             synchronized (serial) { if (serial.size() > 0) { r = (Runnable) serial.elementAt(0); serial.removeElementAt(0); } }
