@@ -1,7 +1,7 @@
 NAME = fpjvm
 
 APP_SRCS = hooks
-VM_SRCS = jz_asm jzprobe jz main mem loader interp thread natives res fpmath lcdui m3g fontdata
+VM_SRCS = jz_asm jzprobe jz main mem loader interp thread natives res fpmath lcdui jpeg m3g fontdata
 APP_OBJS1 = $(APP_SRCS:%=$(OBJDIR)/app/%.o)
 APP_OBJS2 = $(VM_SRCS:%=$(OBJDIR)/app/%.o)
 

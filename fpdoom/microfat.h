@@ -38,7 +38,7 @@ typedef struct {
 #define FAT_FLUSH_BUF2 0x20
 
 typedef union {
-	uint8_t raw[16];
+	uint8_t raw[32];
 	struct {
 		uint8_t name[8], ext[3];
 		uint8_t attr, attr2, ctime10ms;

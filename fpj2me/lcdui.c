@@ -403,8 +403,12 @@ static int png_parse(Png *P, const uint8_t *d, uint32_t n) {
     if (P->ctype == 4 || P->ctype == 6) P->alpha = 1;
     return P->w && P->h && P->w <= 4096 && P->h <= 4096 && P->interlace <= 1 && P->nidat && (P->depth == 1 || P->depth == 2 || P->depth == 4 || P->depth == 8 || P->depth == 16);
 }
+int jpeg_info(const uint8_t *d, int len, int *w, int *h);
+int jpeg_decode(const uint8_t *d, int len, uint16_t *pix, int w, int h);
+static int is_jpeg(slot_t *a) { int off = a[1], len = a[2]; return off >= 0 && len >= 4 && off + len <= ALEN(a[0]) && ARR8(a[0])[off] == 0xff && ARR8(a[0])[off + 1] == 0xd8; }
 static void g_pngInfo(slot_t *a) {
     NPE(a[0]); NPE(a[3]);
+    if (is_jpeg(a)) { int w, h; int ok = jpeg_info(ARR8(a[0]) + a[1], a[2], &w, &h); if (ok) { int32_t *o = ARR32(a[3]); o[0] = w; o[1] = h; o[2] = 0; } a[0] = ok; return; }
     int off = a[1], len = a[2]; Png *P = malloc(sizeof(Png));
     if (!P) { a[0] = 0; return; }
     int ok = off >= 0 && len >= 0 && off + len <= ALEN(a[0]) && png_parse(P, ARR8(a[0]) + off, len);
@@ -414,6 +418,11 @@ static void g_pngInfo(slot_t *a) {
 }
 static void g_pngDecode(slot_t *a) {
     NPE(a[0]); NPE(a[3]);
+    if (is_jpeg(a)) {
+        int w, h, ok = jpeg_info(ARR8(a[0]) + a[1], a[2], &w, &h);
+        a[0] = ok && ALEN(a[3]) >= w * h && jpeg_decode(ARR8(a[0]) + a[1], a[2], (uint16_t *)ARR16(a[3]), w, h);
+        return;
+    }
     int off = a[1], len = a[2]; Png *P = malloc(sizeof(Png)); uint8_t *raw = NULL, *z = NULL; int ok = 0; ref_t rref = 0;
     if (!P) { a[0] = 0; return; }
     if (off < 0 || len < 0 || off + len > ALEN(a[0]) || !png_parse(P, ARR8(a[0]) + off, len)) goto done;

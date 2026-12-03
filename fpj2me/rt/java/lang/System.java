@@ -17,6 +17,7 @@ public final class System {
         if (key.equals("microedition.locale")) return "en-US";
         if (key.equals("microedition.encoding")) return "ISO-8859-1";
         if (key.equals("microedition.media.version")) return "1.0";
+        if (key.equals("microedition.sensor.version")) return "1.0";   /* one virtual accelerometer that reports zeros, see javax.microedition.sensor */
         return null;
     }
 }

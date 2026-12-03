@@ -16,8 +16,16 @@ public class Display implements Runnable {
         if (d == null) return;
         Displayable old = current;
         if (old == d) { dirty = true; return; }
-        if (old != null) old.hidden();
-        current = d; d.display = this; d.shown(); dirty = true;
+        /* showNotify/hideNotify are delivered later on the UI thread, never inside this call (the spec says the change
+           takes effect after setCurrent returns). Games call setCurrent from startApp and rely on that: their
+           showNotify calls startApp again, and a synchronous call would run it twice at once. */
+        if (old != null) { if (old instanceof Canvas) notifyLater(old, false); else old.hidden(); }
+        current = d; d.display = this;
+        if (d instanceof Canvas) notifyLater(d, true); else d.shown();
+        dirty = true;
+    }
+    private void notifyLater(final Displayable d, final boolean show) {
+        callSerially(new Runnable() { public void run() { if (show) d.shown(); else d.hidden(); } });
     }
     public void setCurrent(Alert a, Displayable next) {
         if (a == null || next == null) throw new NullPointerException();

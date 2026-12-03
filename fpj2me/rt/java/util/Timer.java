@@ -1,6 +1,6 @@
 package java.util;
 public class Timer implements Runnable {
-    private Vector tasks = new Vector(); private boolean dead; private Thread t;
+    private Vector tasks = new Vector(); private boolean dead; private Thread t; private int failures;
     public Timer() { t = new Thread(this); t.start(); }
     public void run() {
         for (;;) {
@@ -16,7 +16,16 @@ public class Timer implements Runnable {
                 }
                 if (due != null) { if (due.period > 0) due.next += due.period; else { due.cancelled = true; tasks.removeElement(due); } }
             }
-            if (due != null) { try { due.run(); } catch (Throwable e) { synchronized (this) { dead = true; } return; } continue; }
+            if (due != null) {
+                try { due.run(); }
+                catch (Throwable e) {
+                    /* Phone VMs were lenient: only the failing task is dropped, the Timer and its other tasks keep running
+                       (games switch screens and leave an old task behind that fails on a cleared field). */
+                    synchronized (this) { due.cancelled = true; tasks.removeElement(due); }
+                    if (failures++ < 3) { System.out.println("TimerTask exception (task dropped): " + e); }
+                }
+                continue;
+            }
             try { Thread.sleep(wait < 1 ? 1 : wait > 20 ? 20 : wait); } catch (InterruptedException e) {}
         }
     }
