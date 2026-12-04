@@ -248,15 +248,29 @@ public final class Graphics3D {
             sprVB.setTexCoords(0, new VertexArray(4, 2, 2), 1f / 4096f, null);
             sprIB = new TriangleStripArray(0, new int[] { 4 });
         }
+        if (s.pimg == null) {
+            int iw = s.img.w, ih = s.img.h, pw = 1, ph = 1;
+            while (pw < iw) pw <<= 1; while (ph < ih) ph <<= 1;
+            if (pw == iw && ph == ih) s.pimg = s.img;
+            else {
+                Image2D q = new Image2D(s.img.fmt, pw, ph);
+                for (int y = 0; y < ih; y++) {
+                    System.arraycopy(s.img.pix, y * iw, q.pix, y * pw, iw);
+                    if (q.al != null && s.img.al != null) System.arraycopy(s.img.al, y * iw, q.al, y * pw, iw);
+                }
+                s.pimg = q;
+            }
+        }
         if (s.tcs == null) {
-            float u0 = (float) s.cx / s.img.w, u1 = (float) (s.cx + s.cw) / s.img.w, v0 = (float) s.cy / s.img.h, v1 = (float) (s.cy + s.ch) / s.img.h;
+            int iw = s.pimg.w, ih = s.pimg.h;
+            float u0 = (float) s.cx / iw, u1 = (float) (s.cx + s.cw) / iw, v0 = (float) s.cy / ih, v1 = (float) (s.cy + s.ch) / ih;
             short a0 = (short) (u0 * 4096f), a1 = (short) (u1 * 4096f), b0 = (short) (v0 * 4096f), b1 = (short) (v1 * 4096f);
             s.tcs = new short[] { a0, b1, a1, b1, a0, b0, a1, b0 };
         }
         sprVB.tc[0].set(0, 4, s.tcs);
         if (s.sap == null) {
             Appearance a = new Appearance(); a.comp = s.ap.comp; PolygonMode pm = new PolygonMode(); pm.cull = PolygonMode.CULL_NONE; a.poly = pm;
-            Texture2D tx = new Texture2D(s.img); tx.blend = Texture2D.FUNC_REPLACE; tx.wrapS = Texture2D.WRAP_CLAMP; tx.wrapT = Texture2D.WRAP_CLAMP; a.tex[0] = tx; s.sap = a;
+            Texture2D tx = Texture2D.forSprite(s.pimg); tx.blend = Texture2D.FUNC_REPLACE; tx.wrapS = Texture2D.WRAP_CLAMP; tx.wrapT = Texture2D.WRAP_CLAMP; a.tex[0] = tx; s.sap = a;
         }
         s.sap.comp = s.ap.comp;
         Transform mt = new Transform(camT); mt.postTranslate(vx, vy, vz); mt.postScale(wu * 0.5f, hu * 0.5f, 1f);

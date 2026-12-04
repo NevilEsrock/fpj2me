@@ -4,6 +4,8 @@ public class Texture2D extends Transformable {
     public static final int FILTER_BASE_LEVEL = 208, FILTER_LINEAR = 209, FILTER_NEAREST = 210, FUNC_ADD = 224, FUNC_BLEND = 225, FUNC_DECAL = 226, FUNC_MODULATE = 227, FUNC_REPLACE = 228, WRAP_CLAMP = 240, WRAP_REPEAT = 241;
     Image2D img; int blend = FUNC_MODULATE, wrapS = WRAP_REPEAT, wrapT = WRAP_REPEAT, lf = FILTER_BASE_LEVEL, if_ = FILTER_NEAREST, bc;
     public Texture2D(Image2D image) { setImage(image); }
+    private Texture2D() { }
+    static Texture2D forSprite(Image2D image) { Texture2D t = new Texture2D(); t.img = image; return t; }
     public Object3D duplicate() { Texture2D t = new Texture2D(img); t.copyBase(this); t.tx = tx; t.ty = ty; t.tz = tz; t.sx = sx; t.sy = sy; t.sz = sz; t.oa = oa; t.ox = ox; t.oy = oy; t.oz = oz; t.tr.set(tr); t.hasTr = hasTr; t.blend = blend; t.wrapS = wrapS; t.wrapT = wrapT; t.lf = lf; t.if_ = if_; t.bc = bc; return t; }
     Object3D[] refs() { return new Object3D[] { img }; }
     public void setImage(Image2D image) {

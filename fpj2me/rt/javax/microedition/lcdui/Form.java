@@ -17,7 +17,10 @@ public class Form extends Screen {
     void keyEvent(int code, boolean down) {
         if (softKey(code, down)) return;
         if (!down) return;
-        if (code == -2 || code == -4) { if (sel < items.size() - 1) sel++; } else if (code == -1 || code == -3) { if (sel > 0) sel--; }
+        Item cur = sel < items.size() ? (Item) items.elementAt(sel) : null;
+        if (cur instanceof TextField && ((code >= 48 && code <= 57) || code == 42 || code == 35 || code == -8 || (code == -3 && ((TextField) cur).size() > 0 && items.size() == 1))) {
+            if (((TextField) cur).key(code) && isl != null) isl.itemStateChanged(cur);
+        } else if (code == -2 || code == -4) { if (sel < items.size() - 1) sel++; } else if (code == -1 || code == -3) { if (sel > 0) sel--; }
         else if (code == -5) { Item it = sel < items.size() ? (Item) items.elementAt(sel) : null; if (it != null && it.icl != null && it.def != null) it.icl.commandAction(it.def, it); }
         repaintMe();
     }
