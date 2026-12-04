@@ -3,6 +3,10 @@ public final class Class {
     int handle;
     private Class() {}
     public native String getName();
+    public native boolean isAssignableFrom(Class cls);
+    public native boolean isInstance(Object obj);
+    public native boolean isInterface();
+    public native boolean isArray();
     public static native Class forName(String name) throws ClassNotFoundException;
     public native Object newInstance() throws InstantiationException, IllegalAccessException;
     private static native byte[] res0(String name);

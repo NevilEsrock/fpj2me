@@ -155,6 +155,14 @@ static void n_obj_clone(slot_t *a) {
     }
     a[0] = (slot_t)n;
 }
+static Class *cls_of(ref_t r) { return R2P(OW(r)[vm.fld_cls_handle]); }
+static void n_cls_isAssignableFrom(slot_t *a) {
+    if (!a[1]) { vm_throw("java/lang/NullPointerException", NULL); return; }
+    a[0] = class_assignable(cls_of((ref_t)a[1]), cls_of((ref_t)a[0])) ? 1 : 0;
+}
+static void n_cls_isInstance(slot_t *a) { a[0] = a[1] ? (class_assignable(CLSOF((ref_t)a[1]), cls_of((ref_t)a[0])) ? 1 : 0) : 0; }
+static void n_cls_isInterface(slot_t *a) { a[0] = cls_of((ref_t)a[0])->is_iface ? 1 : 0; }
+static void n_cls_isArray(slot_t *a) { a[0] = cls_of((ref_t)a[0])->is_array ? 1 : 0; }
 static void n_cls_getName(slot_t *a) {
     Class *c = R2P(OW((ref_t)a[0])[vm.fld_cls_handle]);
     char buf[300]; size_t i;
@@ -299,6 +307,10 @@ static const struct { const char *key; native_fn fn; } native_tab[] = {
     { "java/lang/Object.clone()Ljava/lang/Object;", n_obj_clone },
     { "java/lang/Class.res0(Ljava/lang/String;)[B", n_cls_res0 },
     { "java/lang/Class.getName()Ljava/lang/String;", n_cls_getName },
+    { "java/lang/Class.isAssignableFrom(Ljava/lang/Class;)Z", n_cls_isAssignableFrom },
+    { "java/lang/Class.isInstance(Ljava/lang/Object;)Z", n_cls_isInstance },
+    { "java/lang/Class.isInterface()Z", n_cls_isInterface },
+    { "java/lang/Class.isArray()Z", n_cls_isArray },
     { "java/lang/Class.forName(Ljava/lang/String;)Ljava/lang/Class;", n_cls_forName },
     { "java/lang/Class.newInstance()Ljava/lang/Object;", n_cls_newInstance },
     { "java/lang/String.intern()Ljava/lang/String;", n_str_intern },
