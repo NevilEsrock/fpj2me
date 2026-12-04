@@ -15,6 +15,8 @@ const char *cp_class_name(const Class *c, uint32_t i);
 void root_push(ref_t *p) { if (nroots >= 64) die("root stack overflow"); roots[nroots++] = p; }
 void root_pop(int n) { nroots -= n; }
 
+void plat_yield_ms(uint32_t ms);
+uint64_t plat_time_ms(void);
 int run_top(Method *m, slot_t *base);
 void vm_enum_roots(void) {
     thread_enum_roots();
@@ -564,6 +566,12 @@ static int run(Method *m, slot_t *base, int top) {
 #endif
             if (vm.retry) {
                 vm.retry = 0;
+                if (!top && cur_thread->state == TS_SLEEP && cur_thread->wait_phase == 3) {   /* sleep inside a nested call (constructor via newInstance, static init): wait it out here */
+                    uint64_t now_;
+                    while ((now_ = plat_time_ms()) < cur_thread->wake_ms) plat_yield_ms((uint32_t)(cur_thread->wake_ms - now_ > 20 ? 20 : cur_thread->wake_ms - now_));
+                    cur_thread->state = TS_RUN; cur_thread->wake_ms = 0; vm.sw = 0;
+                    continue;
+                }
                 if (!top) { cur_thread->state = TS_RUN; cur_thread->wait_phase = 0; vm_throw("java/lang/InternalError", "blocking call not supported inside a static initializer"); goto exception; }
                 continue;     /* re-execute the invoke when this thread runs again */
             }
