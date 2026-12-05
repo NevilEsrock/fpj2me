@@ -184,6 +184,16 @@ static void n_cls_forName(slot_t *a) {
     if (!m) { vm_throw("java/lang/OutOfMemoryError", NULL); return; }
     a[0] = (slot_t)m;
 }
+static void n_cls_alloc0(slot_t *a) {
+    Class *c = R2P(OW((ref_t)a[0])[vm.fld_cls_handle]);
+    if (class_init(c)) return;
+    if (c->access & (ACC_ABSTRACT | ACC_INTERFACE)) { vm_throw("java/lang/InstantiationException", c->name); return; }
+    ref_t o = heap_alloc(c, 0);
+    if (!o) { vm_throw("java/lang/OutOfMemoryError", NULL); return; }
+    a[0] = (slot_t)o;
+}
+/* Class.ctor0(Object): the interpreter turns this call into a normal invocation of <init>()V (see do_invoke), so the constructor runs in the scheduler and may block. */
+void n_cls_ctor0(slot_t *a) { (void)a; vm_throw("java/lang/InternalError", "ctor0"); }
 static void n_cls_newInstance(slot_t *a) {
     Class *c = R2P(OW((ref_t)a[0])[vm.fld_cls_handle]);
     if (class_init(c)) return;
@@ -313,6 +323,8 @@ static const struct { const char *key; native_fn fn; } native_tab[] = {
     { "java/lang/Class.isArray()Z", n_cls_isArray },
     { "java/lang/Class.forName(Ljava/lang/String;)Ljava/lang/Class;", n_cls_forName },
     { "java/lang/Class.newInstance()Ljava/lang/Object;", n_cls_newInstance },
+    { "java/lang/Class.alloc0()Ljava/lang/Object;", n_cls_alloc0 },
+    { "java/lang/Class.ctor0(Ljava/lang/Object;)V", n_cls_ctor0 },
     { "java/lang/String.intern()Ljava/lang/String;", n_str_intern },
     { "java/lang/System.arraycopy(Ljava/lang/Object;ILjava/lang/Object;II)V", n_sys_arraycopy },
     { "java/lang/System.currentTimeMillis()J", n_sys_millis },

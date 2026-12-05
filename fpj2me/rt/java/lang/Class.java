@@ -9,6 +9,8 @@ public final class Class {
     public native boolean isArray();
     public static native Class forName(String name) throws ClassNotFoundException;
     public native Object newInstance() throws InstantiationException, IllegalAccessException;
+    public native Object alloc0();
+    public native void ctor0(Object o);
     private static native byte[] res0(String name);
     public java.io.InputStream getResourceAsStream(String name) {
         if (name.startsWith("/")) name = name.substring(1);

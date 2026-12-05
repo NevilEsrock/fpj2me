@@ -49,10 +49,26 @@ public class DirectUtils {
         }
         public void drawPixels(byte[] p, byte[] mask, int off, int scan, int x, int y, int w, int h, int m, int f) {
             int[] a = new int[w * h];
+            int bits = f == TYPE_BYTE_1_GRAY || f == TYPE_BYTE_1_GRAY_VERTICAL ? 1 : f == TYPE_BYTE_2_GRAY ? 2 : f == TYPE_BYTE_4_GRAY ? 4 : 8;
+            boolean vert = f == TYPE_BYTE_1_GRAY_VERTICAL;
             for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
-                int v = p[off + j * scan + i] & 0xff;
-                int al = (mask != null && mask[off + j * scan + i] == 0) ? 0 : 255;
-                a[j * w + i] = (al << 24) | (f == TYPE_BYTE_332_RGB ? ((v >> 5) * 255 / 7 << 16) | (((v >> 2) & 7) * 255 / 7 << 8) | ((v & 3) * 85) : v * 0x010101);
+                int v, al = 255;
+                if (bits == 8) {
+                    int k = off + j * scan + i; v = p[k] & 0xff;
+                    if (mask != null && mask[k] == 0) al = 0;
+                    v = f == TYPE_BYTE_332_RGB ? 0 : v;
+                    a[j * w + i] = f == TYPE_BYTE_332_RGB ? (al << 24) | (((p[k] & 0xff) >> 5) * 255 / 7 << 16) | ((((p[k] & 0xff) >> 2) & 7) * 255 / 7 << 8) | ((p[k] & 3) * 85) : (al << 24) | (v * 0x010101);
+                    continue;
+                }
+                int pix, bi, per = 8 / bits;
+                if (vert) { pix = (j >> 3) * scan + i; bi = j & 7; v = (p[off + pix] >> bi) & 1; if (mask != null && ((mask[off + pix] >> bi) & 1) == 0) al = 0; }
+                else {
+                    pix = off + j * scan + i; int k = pix / per, sh = (per - 1 - pix % per) * bits;
+                    v = (p[k] >> sh) & ((1 << bits) - 1);
+                    if (mask != null && ((mask[k] >> sh) & ((1 << bits) - 1)) == 0) al = 0;
+                }
+                int g8 = v * 255 / ((1 << bits) - 1);
+                a[j * w + i] = (al << 24) | g8 * 0x010101;
             }
             g.drawRGB(a, 0, w, x, y, w, h, mask != null);
         }

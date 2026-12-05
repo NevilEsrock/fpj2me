@@ -41,7 +41,8 @@ public class Launcher {
         int c1 = ent.lastIndexOf(',');
         cn = ent.substring(c1 + 1).trim();
         System.out.println("Starting MIDlet " + cn);
-        MIDlet m = (MIDlet) Class.forName(cn).newInstance();
+        Class k = Class.forName(cn); Object o = k.alloc0(); k.ctor0(o);   /* constructor runs as ordinary bytecode so it may block (join, sleep) */
+        MIDlet m = (MIDlet) o;
         m.start0();
         for (;;) { try { Thread.sleep(1000); } catch (InterruptedException e) {} }
     }

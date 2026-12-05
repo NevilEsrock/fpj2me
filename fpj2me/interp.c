@@ -18,6 +18,7 @@ void root_pop(int n) { nroots -= n; }
 void plat_yield_ms(uint32_t ms);
 uint64_t plat_time_ms(void);
 int run_top(Method *m, slot_t *base);
+void n_cls_ctor0(slot_t *a);
 void vm_enum_roots(void) {
     thread_enum_roots();
     gc_mark_range((const uint32_t *)vm.stack, (const uint32_t *)vm.sp);
@@ -557,6 +558,14 @@ static int run(Method *m, slot_t *base, int top) {
         mt_get(m)->calls++;
 #endif
         if (m->access & ACC_NATIVE) {
+            if (m->native == n_cls_ctor0) {
+                SYNC();
+                Class *kc = R2P(OW((ref_t)sp[-2])[vm.fld_cls_handle]);
+                Method *ct = class_find_method(kc, "<init>", "()V");
+                if (!ct) { vm_throw("java/lang/InstantiationException", kc->name); goto exception; }
+                sp[-2] = sp[-1]; sp--; m = ct;
+                goto do_invoke;
+            }
             if (!m->native) { SYNC(); vm_throw("java/lang/UnsatisfiedLinkError", m->name); goto exception; }
             SYNC();
 #ifdef JZ_PROF
