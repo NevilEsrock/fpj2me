@@ -694,7 +694,7 @@ static void g_fsExists(slot_t *a) {
 
 /* ---- optional swap file: immutable Images (decoded PNGs) are moved out of the Java heap when it runs full ---- */
 int swap_on = 0; char swap_path[96] = "fpjvm.swp"; uint32_t swap_cap = 4096u * 1024;
-static FILE *swf; static uint32_t swf_end, swf_nev, swf_nrest, swf_restkb; static int swf_bad;
+static FILE *swf, *swr; static uint32_t swf_end, swf_nev, swf_nrest, swf_restkb; static int swf_bad;
 static int32_t sw_prev1, sw_prev2;   /* Image.clock at the start of the last two frames: pictures used since then are the working set */
 static Class *img_cls; static int f_w, f_h, f_pix, f_alpha, f_mut, f_swp, f_lru, f_swa;
 typedef struct { ref_t o; int32_t lru; uint32_t sz; } swcand;
@@ -750,8 +750,17 @@ static void g_swapRead(slot_t *a) {
     uint32_t off = (uint32_t)a[0]; ref_t p = a[1], al = a[2];
     uint32_t n = (uint32_t)ALEN(p);
     if (!swf) { vm_throw("java/lang/OutOfMemoryError", NULL); return; }
-    fseek(swf, off, SEEK_SET);
-    if (fread(ARR16(p), 2, n, swf) != n || (al && fread(ARR8(al), 1, n, swf) != n)) { fprintf(stderr, "[swap] read failed at %u\n", off); vm_throw("java/lang/OutOfMemoryError", NULL); return; }
+    /* a file opened for writing may not be readable through the same handle (the USB file service refuses it): fall back to a second, read-only handle */
+    {
+        int ok = 0;
+        if (fseek(swf, off, SEEK_SET) == 0 && fread(ARR16(p), 2, n, swf) == n && (!al || fread(ARR8(al), 1, n, swf) == n)) ok = 1;
+        if (!ok) {
+            fflush(swf);
+            if (!swr) swr = fopen(swap_path, "rb");
+            if (swr && fseek(swr, off, SEEK_SET) == 0 && fread(ARR16(p), 2, n, swr) == n && (!al || fread(ARR8(al), 1, n, swr) == n)) ok = 1;
+        }
+        if (!ok) { fprintf(stderr, "[swap] read failed at %u\n", off); vm_throw("java/lang/OutOfMemoryError", NULL); return; }
+    }
     swf_nrest++; swf_restkb += (n * (al ? 3 : 2)) >> 10;
 }
 static void g_swapFrame(slot_t *a) { sw_prev2 = sw_prev1; sw_prev1 = (int32_t)a[0]; }

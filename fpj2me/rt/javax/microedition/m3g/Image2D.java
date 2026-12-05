@@ -17,7 +17,10 @@ public class Image2D extends Object3D {
         Image im = (Image) image; fmt = format; w = im.getWidth(); h = im.getHeight();
         short[] p = M3GBridge.pix(im); byte[] a = M3GBridge.alpha(im);
         pix = new short[w * h]; System.arraycopy(p, 0, pix, 0, w * h);
-        if (format == ALPHA || format == LUMINANCE_ALPHA || format == RGBA) { al = new byte[w * h]; if (a != null) System.arraycopy(a, 0, al, 0, w * h); else for (int i = 0; i < al.length; i++) al[i] = (byte) 0xff; }
+        if (format == ALPHA || format == LUMINANCE_ALPHA || format == RGBA) { al = new byte[w * h]; if (a != null) System.arraycopy(a, 0, al, 0, w * h);
+            else if (format == ALPHA) for (int i = 0; i < al.length; i++) { int c = pix[i]; int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31; al[i] = (byte) (((r << 3 | r >> 2) * 77 + (g << 2 | g >> 4) * 150 + (b << 3 | b >> 2) * 29) >> 8); }   // no alpha in the source: alpha = luminance
+            else for (int i = 0; i < al.length; i++) al[i] = (byte) 0xff;
+            if (format == ALPHA) for (int i = 0; i < pix.length; i++) pix[i] = (short) 0xffff; }
     }
     public Image2D(int format, int width, int height, byte[] image) {
         if (format < 96 || format > 100 || width <= 0 || height <= 0) throw new IllegalArgumentException();
