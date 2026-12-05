@@ -1,33 +1,54 @@
 # fpj2me
 
-A J2ME virtual machine, and a file manager, for Unisoc/Spreadtrum SC6531E feature phones
-, run using the [FPDoom](https://github.com/ilyakurdyukov/fpdoom) platform.
+A J2ME virtual machine, for Unisoc/Spreadtrum SC6531E feature phones
+, made possible using the [FPDoom](https://github.com/ilyakurdyukov/fpdoom) project.
 
 ## Contents
 
 | Folder | What it is |
 |---|---|
-| `fpj2me/` | The J2ME VM: interpreter with Jazelle hardware assist, garbage collector, LCDUI, JSR-184 (M3G) software 3D, Java runtime library (`rt/`), tests |
-| `fpfm/` | File manager and media viewer built on LVGL. Contains third-party code; **its licences are in that folder** (`THIRD_PARTY_NOTICES.md`) |
-| `fpdoom/` | Platform code from FPDoom: start-up, LCD/keypad/SD/USB drivers, FAT, libc subset |
-| `fpmenu/`, `sdboot/`, `libc_server/`, `pack_reloc/`, `fptest/` | Launcher, SD boot stages, USB loader, relocation packer, hardware test, all from FPDoom |
+| `fpj2me/` | This is a J2ME VM which comes with Jazelle hardware assist on supported devices. |
+| `fpfm/` | File manager with text editing, checksum, limited multimedia capabilities etc built on LVGL. |
+| `fpdoom/` | Platform code from FPDoom project which provides the start-up, LCD/keypad/SD/USB drivers, FAT, libc subset |
 | `toolchain/` | Headers and compiler runtime needed by the clang ARMv5 build |
 
 ## fpj2me features
 
-- Bytecode interpreter in C with optional Jazelle assist; mark-and-sweep GC; optional swap file for picture data.
+- Bytecode interpreter in C; mark-and-sweep GC; optional swap file for picture data.
+- Jazelle assist: these SC6531 chips comes with ARM926EJ-S CPU (here J basically stands for Jazelle), which means these devices are capable of running java bytecode in hardware resulting in better performance.
 - CLDC 1.1 / MIDP 2.0 runtime in Java: collections, strings, `java.io`, record stores, threads, timers.
 - LCDUI (Canvas, Graphics, Image, Font, Form, List, Alert, TextBox, GameCanvas) with keypad mapping.
 - JSR-184 (M3G) with a fixed-point software rasterizer: perspective-correct textures, depth buffer, fog, blending, lighting, morphing, keyframe animation, `.m3g` loading.
-- Screen scaling and rotation, frame limiter, configurable game screen size (`fpbin/fpjvm.cfg`, documented in the file).
+- Various configurable options such as screen scaling and rotation, frame limiter, configurable game screen size (documented in the config file `fpbin/fpjvm.cfg`).
 
 Not implemented: SkinnedMesh, Micro3D and other vendor 3D APIs; the media and io packages are stand-ins (no sound output, no networking).
 Compatibility notes live on the wiki.
 
+## How to run
+
+The device must be supported in [FPDoom](https://github.com/ilyakurdyukov/fpdoom) platform. Running this is the same way how any binaries are loaded, by the usual USB or SD boot methods, as mentioned in FPDoom project. 
+If you are new to this, it is recommended to go through the FPDoom project first. Supported phones and the platform's general behaviour are documented there.
+
 ## Building
 
-See [BUILDING.md](BUILDING.md). Supported phones and the platform's general behaviour are documented upstream: https://github.com/ilyakurdyukov/fpdoom
+See [BUILDING.md](BUILDING.md).
 
 ## Differences from upstream FPDoom in the platform code
 
-Added FAT rename/move and extra FAT handling (`microfat.c`, `fatfile.c`), and LCD command read/write hooks (`syscode.c`, enabled with `-DFPJVM_HOOKS`).
+Changed FAT code's working mechanism (`microfat.c`, `fatfile.c`) to support normal file handling, long names creation, etc. 
+Experimentation on LCD command read/write hooks, this may get removed later if found no effect (`syscode.c`, enabled with `-DFPJVM_HOOKS`).
+
+## Note
+
+- This project is built using claude, using sonnet 5.5 model.
+- Based on the testing results on my device , this SoC is capable of running J2ME games that demand low to medium compute power(in java phone terms) even with jazelle assist, the games with resolutions 240x320 and below is the recommended range. Since there can be multiple device variants for same game, choose the one that works better, it's usually the low size ones. Although for testing, heavy games with 240x320 res was used and optimized the VM to somehow run them(gameplay was still choppy).
+- For floating point calculations although Floating emulation is supported in this software, the absence of FPU in these chips is a setback.
+- The recommended RAM size is 8MiB, although it will work on devices with 4MiB, just that the RAM consumption will vary and increase with larger games.
+- There is support for 3D games, but don't expect decent performance from all the games.
+
+## Disclaimer
+
+- Though the softwares or code provided here worked without any issues during testing in my device, this should be considered experimental, there's no warranty or guarantee given about the correct or safe working on the device. So you have been warned.
+- This has been tested on only one device that I have, a HMD 130 Music. So I can't straight away confirm the compatibility with other devices in the FPDoom project, you have to check it out.
+- Extensive testing and code refinment(by ai) was done in order to make sure that things runs properly, yet this may not come on par with a code developed by an experienced programmer.
+- Although the use of jazelle hardware does assist in improving a game's performance, this doesn't mean every game will run fast, as many games mostly 3D ones use C language as well, jazelle will execute only the java bytecode. Plus the performance of the device itself is limited here.
