@@ -22,4 +22,6 @@ final class Gfx {
     static native int pollKey();
     static native int screenW();
     static native int screenH();
+    static native int lcdW();
+    static native int lcdH();
 }

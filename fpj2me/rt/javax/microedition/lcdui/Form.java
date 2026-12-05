@@ -26,7 +26,7 @@ public class Form extends Screen {
     }
     void paintTo(Image buf) {
         Graphics g = buf.getGraphics(); drawFrame(g, title);
-        int w = Gfx.screenW(), top = F.getHeight() + 4, bot = Gfx.screenH() - F.getHeight() - 4, y = top, n = items.size();
+        int w = Gfx.lcdW(), top = F.getHeight() + 4, bot = Gfx.lcdH() - F.getHeight() - 4, y = top, n = items.size();
         g.clipRect(0, top, w, bot - top);
         int first = sel > 2 ? sel - 2 : 0;
         for (int i = first; i < n && y < bot; i++) {

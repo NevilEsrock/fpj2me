@@ -60,17 +60,29 @@ public class DirectUtils {
                     a[j * w + i] = f == TYPE_BYTE_332_RGB ? (al << 24) | (((p[k] & 0xff) >> 5) * 255 / 7 << 16) | ((((p[k] & 0xff) >> 2) & 7) * 255 / 7 << 8) | ((p[k] & 3) * 85) : (al << 24) | (v * 0x010101);
                     continue;
                 }
-                int pix, bi, per = 8 / bits;
-                if (vert) { pix = (j >> 3) * scan + i; bi = j & 7; v = (p[off + pix] >> bi) & 1; if (mask != null && ((mask[off + pix] >> bi) & 1) == 0) al = 0; }
-                else {
-                    pix = off + j * scan + i; int k = pix / per, sh = (per - 1 - pix % per) * bits;
+                int per = 8 / bits;
+                if (vert) {   // 8 pixels per byte down a column; the offset counts pixels
+                    int yy = off / scan + j, xx = off % scan + i, k = (yy >> 3) * scan + xx, bi = yy & 7;
+                    v = (p[k] >> bi) & 1; if (mask != null && ((mask[k] >> bi) & 1) == 0) al = 0;
+                } else {
+                    int pix = off + j * scan + i; int k = pix / per, sh = (per - 1 - pix % per) * bits;
                     v = (p[k] >> sh) & ((1 << bits) - 1);
                     if (mask != null && ((mask[k] >> sh) & ((1 << bits) - 1)) == 0) al = 0;
                 }
                 int g8 = v * 255 / ((1 << bits) - 1);
                 a[j * w + i] = (al << 24) | g8 * 0x010101;
             }
-            g.drawRGB(a, 0, w, x, y, w, h, mask != null);
+            int rw = w, rh = h;
+            if ((m & 8192) != 0) for (int j = 0; j < h; j++) for (int i = 0; i < w / 2; i++) { int t = a[j * w + i]; a[j * w + i] = a[j * w + w - 1 - i]; a[j * w + w - 1 - i] = t; }
+            if ((m & 16384) != 0) for (int j = 0; j < h / 2; j++) for (int i = 0; i < w; i++) { int t = a[j * w + i]; a[j * w + i] = a[(h - 1 - j) * w + i]; a[(h - 1 - j) * w + i] = t; }
+            int rot = m & 0x1ff;
+            if (rot == 90 || rot == 180 || rot == 270) {
+                int[] r = new int[w * h];
+                if (rot == 180) { for (int q = 0; q < w * h; q++) r[w * h - 1 - q] = a[q]; }
+                else { rw = h; rh = w; for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { if (rot == 90) r[i * h + (h - 1 - j)] = a[j * w + i]; else r[(w - 1 - i) * h + j] = a[j * w + i]; } }
+                a = r;
+            }
+            g.drawRGB(a, 0, rw, x, y, rw, rh, mask != null);
         }
         private boolean vis() { return (argb >>> 24) != 0; }
         private void col(int c) { argb = c; g.setColor(c & 0xffffff); }

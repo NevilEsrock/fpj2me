@@ -519,6 +519,9 @@ int gfx_midlet_w = 240, gfx_midlet_h = 320, gfx_scale_mode = 1, gfx_fps_log = 0;
 uint64_t plat_time_ms(void);
 static void g_screenW(slot_t *a) { a[0] = gfx_midlet_w; }
 static void g_screenH(slot_t *a) { a[0] = gfx_midlet_h; }
+int gfx_lcd_w = 240, gfx_lcd_h = 320;   /* the LCD's own size as the game sees it (after draw_direction), for the system screens */
+static void g_lcdW(slot_t *a) { a[0] = gfx_lcd_w; }
+static void g_lcdH(slot_t *a) { a[0] = gfx_lcd_h; }
 
 int gfx_soft_rot = 0;   /* 0..3: picture is stored turned in the framebuffer (draw_direction), LCD/platform untouched */
 static int last_geo[7];
@@ -778,6 +781,8 @@ struct { const char *key; native_fn fn; } gfx_natives[] = {
     { G "present([SII)I", g_present },
     { G "pollKey()I", g_pollKey },
     { G "screenW()I", g_screenW },
+    { G "lcdW()I", g_lcdW },
+    { G "lcdH()I", g_lcdH },
     { G "screenH()I", g_screenH },
 #undef G
     { "javax/microedition/rms/Fs.read(Ljava/lang/String;)[B", g_fsRead },

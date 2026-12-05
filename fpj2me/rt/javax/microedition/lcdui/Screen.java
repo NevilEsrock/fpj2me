@@ -3,7 +3,7 @@ public abstract class Screen extends Displayable {
     Screen() {}
     static final Font F = Font.getDefaultFont();
     void drawFrame(Graphics g, String title) {
-        int w = Gfx.screenW(), h = Gfx.screenH(), fh = F.getHeight() + 2;
+        int w = Gfx.lcdW(), h = Gfx.lcdH(), fh = F.getHeight() + 2;
         g.setColor(0xffffff); g.fillRect(0, 0, w, h);
         g.setColor(0x203080); g.fillRect(0, 0, w, fh);
         g.setColor(0xffffff); g.setFont(F); if (title != null) g.drawString(title, 2, 1, Graphics.TOP | Graphics.LEFT);

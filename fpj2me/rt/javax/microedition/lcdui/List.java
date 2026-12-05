@@ -35,7 +35,7 @@ public class List extends Screen implements Choice {
     }
     void paintTo(Image buf) {
         Graphics g = buf.getGraphics(); drawFrame(g, title);
-        int w = Gfx.screenW(), lh = F.getHeight() + 4, topY = F.getHeight() + 4, rows = (Gfx.screenH() - 2 * topY) / lh, n = strs.size();
+        int w = Gfx.lcdW(), lh = F.getHeight() + 4, topY = F.getHeight() + 4, rows = (Gfx.lcdH() - 2 * topY) / lh, n = strs.size();
         if (sel < top) top = sel; if (sel >= top + rows) top = sel - rows + 1;
         for (int r = 0; r < rows && top + r < n; r++) {
             int i = top + r, y = topY + r * lh;

@@ -17,8 +17,8 @@ public class Alert extends Screen {
     void keyEvent(int code, boolean down) { if (down) { if (listener != null && commands.size() > 0 && (code == -6 || code == -7)) softKey(code, down); else dismiss(); } }
     void paintTo(Image buf) {
         Graphics g = buf.getGraphics(); drawFrame(g, title);
-        g.setColor(0); int y = F.getHeight() + 8, w = Gfx.screenW();
+        g.setColor(0); int y = F.getHeight() + 8, w = Gfx.lcdW();
         if (image != null) { g.drawImage(image, w / 2, y, Graphics.HCENTER | Graphics.TOP); y += image.getHeight() + 4; }
-        if (text != null) TextWrap.draw(g, F, text, 4, y, w - 8, Gfx.screenH() - y - F.getHeight() - 4);
+        if (text != null) TextWrap.draw(g, F, text, 4, y, w - 8, Gfx.lcdH() - y - F.getHeight() - 4);
     }
 }

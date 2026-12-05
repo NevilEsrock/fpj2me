@@ -42,11 +42,15 @@ public class Display implements Runnable {
     public int getBestImageHeight(int t) { return 16; }
     public boolean flashBacklight(int d) { return true; }
     public boolean vibrate(int d) { return true; }
+    private Displayable lastPainted;
     synchronized void paintNow() {
         Displayable c = current;
         if (c == null) return;
-        if (screenBuf == null || screenBuf.w != Gfx.screenW() || screenBuf.h != Gfx.screenH()) screenBuf = Image.createImage(Gfx.screenW(), Gfx.screenH());
+        // game canvases use the midlet resolution; the system screens (lists, forms, alerts, text boxes) are laid out at the LCD's own resolution
+        int bw = c instanceof Canvas ? Gfx.screenW() : Gfx.lcdW(), bh = c instanceof Canvas ? Gfx.screenH() : Gfx.lcdH();
+        if (screenBuf == null || screenBuf.w != bw || screenBuf.h != bh) screenBuf = Image.createImage(bw, bh);
         dirty = false;
+        if (c != lastPainted) { lastPainted = c; Graphics cg = screenBuf.getGraphics(); cg.setColor(0xffffff); cg.fillRect(0, 0, bw, bh); }   // a newly shown screen starts on a clean white page
         c.paintTo(screenBuf);
         present(screenBuf);
     }

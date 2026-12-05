@@ -602,6 +602,7 @@ static int fpjvm_main(int argc, char **argv) {
 	if (jar) {
 		int w, h;
 		gfx_midlet_w = (gfx_soft_rot & 1) ? lcd_h : lcd_w; gfx_midlet_h = (gfx_soft_rot & 1) ? lcd_w : lcd_h;
+		{ extern int gfx_lcd_w, gfx_lcd_h; gfx_lcd_w = gfx_midlet_w; gfx_lcd_h = gfx_midlet_h; }
 		if (strcmp(cfg.midlet_res, "auto") && parse_res(cfg.midlet_res, &w, &h)) { gfx_midlet_w = w; gfx_midlet_h = h; }
 		gfx_scale_mode = !strcmp(cfg.scale, "none") ? 0 : !strcmp(cfg.scale, "integer") ? 2 : !strcmp(cfg.scale, "stretch") ? 3 : 1;
 		mainargs[nmain++] = midx;

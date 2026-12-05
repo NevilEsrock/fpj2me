@@ -24,6 +24,6 @@ public class TextBox extends Screen {
     }
     void paintTo(Image buf) {
         Graphics g = buf.getGraphics(); drawFrame(g, title); g.setColor(0);
-        TextWrap.draw(g, F, text + "_", 4, F.getHeight() + 8, Gfx.screenW() - 8, Gfx.screenH() - 3 * F.getHeight());
+        TextWrap.draw(g, F, text + "_", 4, F.getHeight() + 8, Gfx.lcdW() - 8, Gfx.lcdH() - 3 * F.getHeight());
     }
 }

@@ -118,7 +118,7 @@ public class M3D {
         }
     }
     private void fill(float[] o, int i, int vstep, int tstep, float[] m, boolean useTex) {
-        int p = i * vstep; float x = vp[p] & 255, y = vp[p + 1] & 255, z = vSize > 2 ? (vp[p + 2] & 255) : 0;
+        int p = i * vstep; float x = vp[p], y = vp[p + 1], z = vSize > 2 ? vp[p + 2] : 0;   // vertex bytes are signed
         o[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
         o[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
         o[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
