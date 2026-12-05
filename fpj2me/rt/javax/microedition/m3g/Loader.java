@@ -42,9 +42,11 @@ public class Loader {
     }
     private static Object3D[] load(byte[] d, int off, String base) throws IOException {
         for (int i = 0; i < 12; i++) if (d[off + i] != SIG[i]) throw new IOException("not an M3G file");
-        refd = new Vector(); int p = off + 12; Vector objs = new Vector(); Vector roots = new Vector(); objs.addElement(null); // 1-based
+        refd = new Vector(); int p = off + 12; int lim = d.length;
+        if (p + 21 <= d.length && d[p] == 0 && d[p + 9] == 0) { int tf = (d[p + 17] & 255) | ((d[p + 18] & 255) << 8) | ((d[p + 19] & 255) << 16) | ((d[p + 20] & 255) << 24); if (tf > 12 && off + tf <= d.length) lim = off + tf; }   // header holds the file's total size: stop there (games pack several files in one array)
+        Vector objs = new Vector(); Vector roots = new Vector(); objs.addElement(null); // 1-based
         Vector fix = new Vector(); // deferred reference resolution records: Object[]{obj, kind, int[]/data}
-        while (p + 13 <= d.length) {
+        while (p + 13 <= lim) {
             int comp = d[p] & 255; R h = new R(d, p + 1, 0); int total = h.i32(), ulen = h.i32();
             byte[] body; int bs, be;
             if (comp == 0) { body = d; bs = p + 9; be = p + total - 4; }
