@@ -19,6 +19,7 @@ uint64_t plat_time_ms(void) {
 	return (uint64_t)hi << 32 | t;
 }
 static void console_put(const char *buf, int n);
+static int con_gfx; static void con_draw(void);
 #if LIBC_SDIO >= 3
 #include <stdarg.h>
 /* On SD boot libc's stdout goes nowhere, so route messages to the on-screen console. */
@@ -41,7 +42,7 @@ void plat_write(int fd, const char *buf, int n) {
 #endif
 }
 static void wait_key_sd(void);
-void plat_exit(int code) { jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); exit(code); }
+void plat_exit(int code) { if (code) { con_gfx = 0; con_draw(); } jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); exit(code); }
 extern unsigned pf_idle_ms, pf_idle_n; unsigned pf_yh_n[34], pf_yh_ms[34], pf_idle_tid_ms[16]; extern unsigned pf_wake_tid;
 uint64_t plat_time_ms(void);
 void plat_yield_ms(uint32_t ms) { uint64_t t = plat_time_ms(); sys_wait_ms(ms); unsigned d = (unsigned)(plat_time_ms() - t); pf_idle_ms += d; pf_idle_n++; unsigned b = ms > 32 ? 33 : ms; pf_yh_n[b]++; pf_yh_ms[b] += d; pf_idle_tid_ms[pf_wake_tid & 15] += d; }
@@ -228,7 +229,11 @@ static uint32_t refresh_milli;  /* LCD refresh rate in mHz */
 static uint32_t period_us, deadline_us;
 static int refresh_busy;
 static char con_lines[24][41]; static int con_n, con_col;
+static int con_gfx;          /* the midlet has started drawing: log lines no longer pop up over it */
+static int con_view;         /* console currently shown (key combination) */
+static uint16_t *con_buf; static void *con_mem;
 static void con_draw(void);
+static void con_toggle(void);
 
 static uint32_t now_us(void) { return sys_timer_ms() * 1000u; }
 
@@ -341,6 +346,7 @@ int plat_ready(void) {
 }
 int plat_flip(void) {
 	uint32_t t = now_us();
+	con_gfx = 1;
 	if (refresh_busy) { sys_wait_refresh(); refresh_busy = 0; }
 	deadline_us += period_us;
 	if ((int32_t)(t - deadline_us) > (int32_t)(period_us * 2)) deadline_us = t;
@@ -350,6 +356,10 @@ int plat_flip(void) {
 }
 int plat_key_poll(int *code, int *down) {
 	int key, type = sys_event(&key);
+	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) {
+		static int held; int k = key & 0x7fff, bit = k == 0x01 ? 1 : k == 0x08 ? 2 : k == 0x09 ? 4 : 0;
+		if (bit) { int was = held; if (type == EVENT_KEYDOWN) held |= bit; else held &= ~bit; if (held == 7 && was != 7) con_toggle(); }
+	}
 	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) { *code = key_remap(key & 0x7fff); *down = type == EVENT_KEYDOWN; return 1; }
 	if (type == EVENT_QUIT) plat_exit(0);
 	return 0;
@@ -365,8 +375,9 @@ void gfx_present(void) {
 /* Tiny on-screen text console (SD boot has no USB console to read errors from). */
 static void con_draw(void) {
 	const FontData *f = &fp_fonts[0]; int y, i, lh = f->height + 1, rows = lcd_h / lh;
-	if (!framebuf) return;
-	memset(framebuf, 0, lcd_w * lcd_h * 2);
+	uint16_t *fb = con_view && con_buf ? con_buf : framebuf;
+	if (!fb) return;
+	memset(fb, 0, lcd_w * lcd_h * 2);
 	if (rows > 24) rows = 24;
 	for (i = 0; i < rows && i <= con_n; i++) {
 		const char *s; int x = 2, k;
@@ -380,7 +391,7 @@ static void con_draw(void) {
 			for (r = 0; r < g->h; r++) for (c = 0; c < g->w; c++) {
 				int xx = x + g->xo + c, yy = y + g->yo + r;
 				if (xx >= 0 && xx < (int)lcd_w && yy >= 0 && yy < (int)lcd_h && (f->bits[g->off + r * bs + (c >> 3)] & (0x80 >> (c & 7))))
-					framebuf[yy * lcd_w + xx] = 0xffff;
+					fb[yy * lcd_w + xx] = 0xffff;
 			}
 			x += g->adv;
 		}
@@ -395,7 +406,24 @@ static void console_put(const char *buf, int n) {
 		if (c == '\n') { con_n++; con_col = 0; con_lines[con_n % 24][0] = 0; dirty = 1; }
 		else if (c >= 32 && con_col < 40) { con_lines[con_n % 24][con_col++] = c; con_lines[con_n % 24][con_col] = 0; }
 	}
-	if (dirty) con_draw();
+	if (dirty && (!con_gfx || con_view)) con_draw();
+}
+/* Power + left soft + right soft toggles between the game picture and the boot console. */
+static void con_toggle(void) {
+	if (!con_view) {
+		if (!framebuf) return;
+		con_mem = malloc(lcd_w * lcd_h * 2 + 31);
+		if (!con_mem) return;
+		con_buf = (uint16_t*)(((intptr_t)con_mem + 31) & ~31);
+		con_view = 1; con_draw();
+		sys_framebuffer(con_buf);
+	} else {
+		con_view = 0;
+		sys_framebuffer(framebuf);
+		if (refresh_busy) { sys_wait_refresh(); refresh_busy = 0; }
+		sys_start_refresh(); sys_wait_refresh();
+		free(con_mem); con_mem = NULL; con_buf = NULL;
+	}
 }
 
 static void gfx_selftest(void) {

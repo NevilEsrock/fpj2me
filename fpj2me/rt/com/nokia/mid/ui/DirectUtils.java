@@ -69,6 +69,7 @@ public class DirectUtils {
                     v = (p[k] >> sh) & ((1 << bits) - 1);
                     if (mask != null && ((mask[k] >> sh) & ((1 << bits) - 1)) == 0) al = 0;
                 }
+                if (bits == 1) v ^= 1;   // Nokia 1-bit gray: a set bit is black (matches J2ME Loader on real game data)
                 int g8 = v * 255 / ((1 << bits) - 1);
                 a[j * w + i] = (al << 24) | g8 * 0x010101;
             }
