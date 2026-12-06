@@ -55,4 +55,4 @@ Experimentation on LCD command read/write hooks, this may get removed later if f
 
 ## Credits
 
-fpj2me project is based on many other works which can be seen in [Credits](Credits.md)
+fpj2me project is based on many other works which can be seen in [Credits](CREDITS.md)
