@@ -82,12 +82,32 @@ public final class Graphics3D {
         c[20] = 1; c[21] = -1; c[22] = 0; c[23] = 0; c[24] = 0; c[25] = 0; c[26] = vb.defCol;
         c[27] = idn; c[28] = idf;
         Texture2D tx = ap.tex[0];
-        VertexArray tc = vb.tc.length > 0 ? vb.tc[0] : null;
+        int tci = 0; Texture2D mk = null;
+        c[31] = 0; c[32] = 0; c[33] = 0; c[34] = 0; c[35] = 0;
+        /* two texture units: unit 0 = ALPHA mask (blend), unit 1 = colour texture: the mask only scales the alpha (terrain layers) */
+        if (tx != null && ap.tex[1] != null && tx.img.fmt == Image2D.ALPHA && ap.tex[1].img.fmt != Image2D.ALPHA && vb.tc.length > 1 && vb.tc[1] != null && vb.tc[0] != null
+                && vb.tc[0].s == vb.tc[1].s && vb.tc[0].b == vb.tc[1].b && vb.tcScale[1] != 0f && tx.img.al != null) {
+            mk = tx; tx = ap.tex[1]; tci = 1;
+        }
+        VertexArray tc = vb.tc.length > tci ? vb.tc[tci] : null;
         short[] tp = null; byte[] ta = null; short[] tpix = null; byte[] tal = null;
         if (tx != null && tc != null) {
             c[21] = tx.blend; c[22] = tx.img.w; c[23] = tx.img.h; c[24] = tx.wrapS == Texture2D.WRAP_CLAMP ? 1 : 0; c[25] = tx.wrapT == Texture2D.WRAP_CLAMP ? 1 : 0;
             c[12] = tc.nc; tp = tc.s; ta = tc.b; tpix = tx.img.pix; tal = tx.img.al; c[29] = tx.bc;
-            f[36] = vb.tcScale[0]; f[37] = vb.tcBias[0][0]; f[38] = vb.tcBias[0][1];
+            f[36] = vb.tcScale[tci]; f[37] = vb.tcBias[tci][0]; f[38] = vb.tcBias[tci][1];
+            if (mk != null) {
+                int n = tx.img.w * tx.img.h, mn = mk.img.w * mk.img.h;
+                if (tx.comb == null || tx.combMask != mk.img || tx.comb.length != n + mn) {
+                    byte[] cb = new byte[n + mn];
+                    if (tx.img.al != null) System.arraycopy(tx.img.al, 0, cb, 0, n); else for (int i = 0; i < n; i++) cb[i] = (byte) 255;
+                    System.arraycopy(mk.img.al, 0, cb, n, mn);
+                    tx.comb = cb; tx.combMask = mk.img;
+                }
+                tal = tx.comb;
+                float k = vb.tcScale[0] / vb.tcScale[1];
+                c[31] = mk.img.w; c[32] = mk.img.h; c[33] = (int) (k * mk.img.w / tx.img.w * 65536f); c[34] = (int) (k * mk.img.h / tx.img.h * 65536f);
+                c[35] = (mk.wrapS == Texture2D.WRAP_CLAMP ? 1 : 0) | (mk.wrapT == Texture2D.WRAP_CLAMP ? 2 : 0);
+            }
             if (tx.ctver != tx.ver) {
                 tx.ctver = tx.ver; tx.ctUse = tx.hasTr || tx.tx != 0f || tx.ty != 0f || tx.sx != 1f || tx.sy != 1f;
                 if (tx.ctUse) { Transform ct = new Transform(); tx.getCompositeTransform(ct); float[] q = tx.ctm; q[0] = ct.m[0]; q[1] = ct.m[1]; q[2] = ct.m[3]; q[3] = ct.m[4]; q[4] = ct.m[5]; q[5] = ct.m[7]; }

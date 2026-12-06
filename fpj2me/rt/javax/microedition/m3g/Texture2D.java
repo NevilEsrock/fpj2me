@@ -2,7 +2,7 @@ package javax.microedition.m3g;
 public class Texture2D extends Transformable {
     int ctver = -1; boolean ctUse; float[] ctm = new float[6];
     public static final int FILTER_BASE_LEVEL = 208, FILTER_LINEAR = 209, FILTER_NEAREST = 210, FUNC_ADD = 224, FUNC_BLEND = 225, FUNC_DECAL = 226, FUNC_MODULATE = 227, FUNC_REPLACE = 228, WRAP_CLAMP = 240, WRAP_REPEAT = 241;
-    Image2D img; int blend = FUNC_MODULATE, wrapS = WRAP_REPEAT, wrapT = WRAP_REPEAT, lf = FILTER_BASE_LEVEL, if_ = FILTER_NEAREST, bc;
+    Image2D img; int blend = FUNC_MODULATE, wrapS = WRAP_REPEAT, wrapT = WRAP_REPEAT, lf = FILTER_BASE_LEVEL, if_ = FILTER_NEAREST, bc; byte[] comb; Image2D combMask;
     public Texture2D(Image2D image) { setImage(image); }
     private Texture2D() { }
     static Texture2D forSprite(Image2D image) { Texture2D t = new Texture2D(); t.img = image; return t; }

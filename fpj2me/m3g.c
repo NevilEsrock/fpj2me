@@ -15,6 +15,7 @@ typedef struct { int32_t sx, sy, z; int32_t w8; int32_t u, v; int32_t r, g, b, a
 /* ---- per-call state ---- */
 static px_t *C_pix; static uint16_t *C_depth; static int C_stride, C_cx0, C_cy0, C_cx1, C_cy1;
 static int C_vx, C_vy, C_vw, C_vh, C_dn, C_df;
+static const uint8_t *C_mask; static int C_mw, C_mh, C_mkx, C_mky, C_mws, C_mwt;
 static int C_blend, C_athr, C_ztest, C_zwrite, C_cwrite, C_cull, C_wind, C_persp, C_func, C_tw, C_th, C_wrapS, C_wrapT, C_bcol;
 static const px_t *C_tex; static const uint8_t *C_texA;
 static int C_wm, C_hm, C_wsh;
@@ -436,6 +437,12 @@ static void draw_span(int y, int xs, int xe, int z, int dzdx, int r, int dr, int
                         cr = (cr * (255 - tr) + bR * tr) / 255; cg = (cg * (255 - tg) + bG * tg) / 255; cb = (cb * (255 - tb) + bB * tb) / 255; ca = ca * ta / 255; break; }
                     default: cr = (cr * (tr + 1)) >> 8; cg = (cg * (tg + 1)) >> 8; cb = (cb * (tb + 1)) >> 8; ca = (ca * (ta + 1)) >> 8; break;   /* MODULATE */
                     }
+                    if (C_mask) {
+                        int mi = (int)(((int64_t)tu * C_mkx) >> 32), mj = (int)(((int64_t)tv * C_mky) >> 32);
+                        if (C_mws) mi = clampi(mi, 0, C_mw - 1); else mi &= C_mw - 1;
+                        if (C_mwt) mj = clampi(mj, 0, C_mh - 1); else mj &= C_mh - 1;
+                        ca = ca * C_mask[mj * C_mw + mi] / 255;
+                    }
                 }
                 if (ca < C_athr || (C_athr == 0 && ca == 0 && C_blend != 68 && 0)) goto next;
                 if (C_athr > 0 && ca < C_athr) goto next;
@@ -516,7 +523,8 @@ static void raster_body(const PV *p0, const PV *p1, const PV *p2) {
                  && p0->b >= (255 << 16) && p1->b >= (255 << 16) && p2->b >= (255 << 16);
         int flat = p0->r == p1->r && p1->r == p2->r && p0->g == p1->g && p1->g == p2->g && p0->b == p1->b && p1->b == p2->b;
         C_fast = 0;
-        if (tex && C_cwrite && C_blend == 64 && C_func == 228 && C_athr == 0 && ((!C_ztest && !C_zwrite) || C_depth)) { C_fast = 4; tx_prepare(); }
+        if (C_mask) { }
+        else if (tex && C_cwrite && C_blend == 64 && C_func == 228 && C_athr == 0 && ((!C_ztest && !C_zwrite) || C_depth)) { C_fast = 4; tx_prepare(); }
         else if (tex && C_cwrite && C_blend == 68 && C_athr == 0 && ((!C_ztest && !C_zwrite) || C_depth)) {
             if (C_func == 228 || (C_func == 227 && white)) C_fast = 1;
             else if (C_func == 227 && flat) { C_fast = 2; lut_prepare(p0->r >> 16, p0->g >> 16, p0->b >> 16); }
@@ -690,6 +698,12 @@ static void n3_render_body(slot_t *a) {
         C_tex = ARR16(a[9]); C_texA = a[10] ? ARR8(a[10]) : NULL;
         if ((C_tw & (C_tw - 1)) || (C_th & (C_th - 1)) || ALEN(a[9]) < C_tw * C_th) { C_func = -1; }
         else { C_wm = C_tw - 1; C_hm = C_th - 1; C_wsh = 0; while ((1 << C_wsh) < C_tw) C_wsh++; }
+    }
+    /* second texture unit = alpha mask (unit 0 ALPHA image over a colour texture on unit 1): the mask bytes follow the colour alpha in a[10];
+       mask texel = colour texel position * (kx,ky) (Q16) */
+    C_mask = NULL;
+    if (C_func >= 0 && cfg[31] > 0 && cfg[32] > 0 && C_texA && ALEN(a[10]) >= C_tw * C_th + cfg[31] * cfg[32] && !(cfg[31] & (cfg[31] - 1)) && !(cfg[32] & (cfg[32] - 1))) {
+        C_mw = cfg[31]; C_mh = cfg[32]; C_mkx = cfg[33]; C_mky = cfg[34]; C_mws = cfg[35] & 1; C_mwt = (cfg[35] >> 1) & 1; C_mask = C_texA + C_tw * C_th;
     }
     /* depth range sanity */
     if (C_dn < 0) C_dn = 0; if (C_df > 65535) C_df = 65535;
