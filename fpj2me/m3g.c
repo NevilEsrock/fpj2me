@@ -978,7 +978,86 @@ void m3g_report(void) {
     }
     if (st_calls) printf("[m3g] %u render calls, %u ms inside N3.render (%u ms/call), %u spans, %u pixels\n", st_calls, st_ms, st_ms / st_calls, st_spans, st_px);
 }
+
+/* ---------------- Nokia M3D (com.nokia.mid.m3d) triangle rasterizer: the Java version was ~97% of the run time of those games ----------------
+ * Per triangle set-up in float, per pixel in integers (barycentrics 2^30, perspective-correct texture with one 32-bit divide). */
+static void m3d_rast(slot_t *a) {
+    if (!a[0] || !a[4] || !a[5] || !a[6]) return;
+    int32_t *col = ARR32(a[0]); int32_t *dep = a[1] ? ARR32(a[1]) : NULL;
+    int w = a[2], h = a[3]; int fl = a[7]; int cull = fl & 1, cullBack = fl & 2, useTex = (fl & 4) && a[8], dtest = (fl & 8) && dep;
+    int32_t *tex = a[8] ? ARR32(a[8]) : NULL; int tw = a[9], th = a[10]; uint32_t base = (uint32_t)a[11];
+    int vx = a[12], vy = a[13], vw = a[14], vh = a[15];
+    const int32_t *v[3] = { ARR32(a[4]), ARR32(a[5]), ARR32(a[6]) };
+    float sx[3], sy[3], sz[3], iw[3];
+    for (int i = 0; i < 3; i++) {
+        float ww = b2f(v[i][3]); if (ww <= 0.0001f) ww = 0.0001f; iw[i] = 1.0f / ww;
+        sx[i] = vx + (b2f(v[i][0]) * iw[i] * 0.5f + 0.5f) * vw;
+        sy[i] = h - (vy + (b2f(v[i][1]) * iw[i] * 0.5f + 0.5f) * vh);
+        sz[i] = b2f(v[i][2]) * iw[i];
+    }
+    float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+    if (area == 0) return;
+    if (cull) { int front = area < 0; if (cullBack ? !front : front) return; }
+    float fminx = sx[0], fmaxx = sx[0], fminy = sy[0], fmaxy = sy[0];
+    for (int i = 1; i < 3; i++) { if (sx[i] < fminx) fminx = sx[i]; if (sx[i] > fmaxx) fmaxx = sx[i]; if (sy[i] < fminy) fminy = sy[i]; if (sy[i] > fmaxy) fmaxy = sy[i]; }
+    if (fmaxx < 0 || fmaxy < 0 || fminx > w || fminy > h) return;
+    int minx = fminx < 0 ? 0 : (int)fminx, maxx = fmaxx > w ? w : (int)fmaxx + 1, miny = fminy < 0 ? 0 : (int)fminy, maxy = fmaxy > h ? h : (int)fmaxy + 1;
+    if (maxx > w) maxx = w; if (maxy > h) maxy = h;
+    if (minx >= maxx || miny >= maxy) return;
+    /* w0 = A0*px + B0*py + C0 (and w1), from the edge functions */
+    float inv = 1.0f / area;
+    float A0, B0, C0, A1, B1, C1;
+    A0 = (sy[1] - sy[2]) * inv; B0 = (sx[2] - sx[1]) * inv; C0 = (sx[1] * sy[2] - sx[2] * sy[1]) * inv;
+    A1 = (sy[2] - sy[0]) * inv; B1 = (sx[0] - sx[2]) * inv; C1 = (sx[2] * sy[0] - sx[0] * sy[2]) * inv;
+    float lim = 1.0e5f;
+    if (A0 > lim || A0 < -lim || B0 > lim || B0 < -lim || A1 > lim || A1 < -lim || B1 > lim || B1 < -lim || C0 > lim * 100 || C0 < -lim * 100 || C1 > lim * 100 || C1 < -lim * 100) return;
+    const float K = 1073741824.0f;   /* 2^30 */
+    int64_t dA0 = (int64_t)(A0 * K), dB0 = (int64_t)(B0 * K), dA1 = (int64_t)(A1 * K), dB1 = (int64_t)(B1 * K);
+    int64_t c0 = (int64_t)(((double)C0 + (double)A0 * (minx + 0.5) + (double)B0 * (miny + 0.5)) * K);
+    int64_t c1 = (int64_t)(((double)C1 + (double)A1 * (minx + 0.5) + (double)B1 * (miny + 0.5)) * K);
+    int64_t one = 1LL << 30;
+    int32_t Z[3]; for (int i = 0; i < 3; i++) { float z = sz[i] * 1000000.0f; Z[i] = z > 2.0e9f ? 2000000000 : z < -2.0e9f ? -2000000000 : (int32_t)z; }
+    int32_t IW[3], U[3], V[3];
+    if (useTex) for (int i = 0; i < 3; i++) {
+        float q = iw[i]; if (q > 100.0f) q = 100.0f;
+        IW[i] = (int32_t)(q * 16777216.0f);
+        U[i] = (int32_t)(b2f(v[i][4]) * q * 16777216.0f); V[i] = (int32_t)(b2f(v[i][5]) * q * 16777216.0f);
+    }
+    int opaque = (base & 0xffffff) == 0xffffff;
+    uint32_t br = base >> 16 & 255, bg = base >> 8 & 255, bb = base & 255;
+    for (int y = miny; y < maxy; y++, c0 += dB0, c1 += dB1) {
+        int64_t w0 = c0, w1 = c1; int32_t *row = col + y * w; int32_t *drow = dep ? dep + y * w : NULL;
+        for (int x = minx; x < maxx; x++, w0 += dA0, w1 += dA1) {
+            int64_t w2 = one - w0 - w1;
+            if ((w0 | w1 | w2) < 0) continue;
+            int32_t z = (int32_t)((w0 * Z[0] + w1 * Z[1] + w2 * Z[2]) >> 30);
+            if (dtest && z >= drow[x]) continue;
+            uint32_t px = base;
+            if (useTex) {
+                int32_t ww = (int32_t)((w0 * IW[0] + w1 * IW[1] + w2 * IW[2]) >> 38);   /* 2^16 scale */
+                if (ww <= 0) continue;
+                int32_t nu = (int32_t)((w0 * U[0] + w1 * U[1] + w2 * U[2]) >> 38), nv = (int32_t)((w0 * V[0] + w1 * V[1] + w2 * V[2]) >> 38);
+                int tx, ty;
+                if (tw <= 128 && th <= 128 && nu >= 0 && nv >= 0 && nu < (1 << 22) && nv < (1 << 22)) { tx = (nu * tw) / ww; ty = (nv * th) / ww; }
+                else { tx = (int)((int64_t)nu * tw / ww); ty = (int)((int64_t)nv * th / ww); }
+                if (tx < 0) tx = 0; else if (tx >= tw) tx = tw - 1;
+                if (ty < 0) ty = 0; else if (ty >= th) ty = th - 1;
+                uint32_t t = (uint32_t)tex[ty * tw + tx];
+                if ((t >> 24) < 128) continue;
+                if (opaque) px = t;
+                else {
+                    uint32_t r = (t >> 16 & 255) * br, g = (t >> 8 & 255) * bg, b = (t & 255) * bb;
+                    r = (r + 1 + (r >> 8)) >> 8; g = (g + 1 + (g >> 8)) >> 8; b = (b + 1 + (b >> 8)) >> 8;
+                    px = r << 16 | g << 8 | b;
+                }
+            }
+            if (dtest) drow[x] = z;
+            row[x] = (int32_t)(px | 0xff000000u);
+        }
+    }
+}
 struct { const char *key; native_fn fn; } m3g_natives[] = {
+    { "com/nokia/mid/m3d/M3D.rast([I[III[F[F[FI[IIIIIIII)V", m3d_rast },
     { "javax/microedition/m3g/N3.clear([S[SIIIIIIII)V", n3_clear },
     { "javax/microedition/m3g/N3.bg([SIIIIIIIII[S[BIIIIIIII)V", n3_bg },
     { "javax/microedition/m3g/N3.render([S[S[I[F[S[B[B[S[B[S[B[I[I)V", n3_render },

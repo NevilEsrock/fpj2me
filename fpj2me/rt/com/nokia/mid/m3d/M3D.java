@@ -35,8 +35,12 @@ public class M3D {
     public void clearColor4ub(byte r, byte g, byte b, byte a) { clearArgb = ((a & 255) << 24) | ((r & 255) << 16) | ((g & 255) << 8) | (b & 255); }
     public void clear(int mask) {
         if (col == null) return;
-        if ((mask & COLOR_BUFFER_BIT) != 0) for (int i = 0; i < col.length; i++) col[i] = clearArgb;
-        if ((mask & DEPTH_BUFFER_BIT) != 0) for (int i = 0; i < dep.length; i++) dep[i] = 0x7fffffff;
+        if ((mask & COLOR_BUFFER_BIT) != 0) fillInts(col, clearArgb);
+        if ((mask & DEPTH_BUFFER_BIT) != 0) fillInts(dep, 0x7fffffff);
+    }
+    private static void fillInts(int[] a, int v) {   // doubling arraycopy: a handful of bytecodes instead of one per pixel
+        int n = a.length; if (n == 0) return; a[0] = v;
+        for (int k = 1; k < n; k <<= 1) System.arraycopy(a, 0, a, k, Math.min(k, n - k));
     }
     public void color4ub(byte r, byte g, byte b, byte a) { curColor = ((a & 255) << 24) | ((r & 255) << 16) | ((g & 255) << 8) | (b & 255); }
     public void viewport(int x, int y, int width, int height) { vx = x; vy = y; vw = width; vh = height; }
@@ -143,7 +147,11 @@ public class M3D {
         if (n == 4) raster(out[0], out[2], out[3], useTex);
     }
 
+    private static native void rast(int[] col, int[] dep, int w, int h, float[] a, float[] b, float[] c, int flags, int[] tex, int tw, int th, int base, int vx, int vy, int vw, int vh);
     private void raster(float[] a, float[] b, float[] c, boolean useTex) {
+        rast(col, dep, w, h, a, b, c, (cull ? 1 : 0) | (cullMode == 1029 ? 2 : 0) | (useTex ? 4 : 0) | (depthTest ? 8 : 0), useTex ? bound.argb : null, useTex ? bound.w : 0, useTex ? bound.h : 0, curColor, vx, vy, vw, vh);
+    }
+    private void rasterJava(float[] a, float[] b, float[] c, boolean useTex) {
         float[][] v = { a, b, c }; float[] sx = new float[3], sy = new float[3], sz = new float[3], iw = new float[3];
         for (int i = 0; i < 3; i++) {
             float ww = v[i][3]; if (ww <= 0.0001f) ww = 0.0001f; iw[i] = 1f / ww;
