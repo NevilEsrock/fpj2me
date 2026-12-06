@@ -62,9 +62,9 @@ unsigned pf_n3_ms;
 #include <stdio.h>
 extern const char *fs_dir;
 static int cap_state, cap_n; static FILE *cap_f; static uint32_t cap_ids[512]; static int cap_nid;
-static int cap_stopreq, cap_frames; static uint32_t cap_hash[512];
+static int cap_stopreq, cap_frames, cap_cnt; static uint32_t cap_hash[512];
 void m3g_cap_arm(void) { if (!cap_state) { cap_state = 1; cap_stopreq = 0; cap_frames = 0; } }
-void m3g_cap_stop(void) { if (cap_state == 1) cap_state = 0; else if (cap_state == 2) cap_stopreq = 1; }
+void m3g_cap_stop(void) { if (cap_state == 1) cap_state = 0; else if (cap_state == 3) { fclose(cap_f); cap_f = NULL; cap_state = 0; } else if (cap_state == 2) cap_stopreq = 1; }
 static void cap_w(int v) { fwrite(&v, 4, 1, cap_f); }
 static void cap_arr(int id, int esz, int withdata) {
     int len = ALEN(id); uint32_t h = 2166136261u;
@@ -76,20 +76,26 @@ write:
     if (withdata) fwrite(ARR8(id), esz, len, cap_f);
 }
 void m3g_cap_frame(void) {
+    if (cap_state == 3) {
+        /* search mode: keep only once a heavy frame (scene rebuild, >=40 renders) was seen, then record 3 more frames */
+        if (cap_cnt >= 40) { cap_state = 2; cap_frames = 117; cap_nid = 0; cap_w(8); return; }
+        fclose(cap_f); { char pth[300]; snprintf(pth, sizeof pth, "%sm3gdump%d.bin", fs_dir, (cap_n + 9) % 10); cap_f = fopen(pth, "wb"); if (!cap_f) cap_state = 0; } cap_nid = 0; cap_cnt = 0; return;
+    }
     if (cap_state == 2) { cap_w(8); cap_nid = 0; if (cap_stopreq || ++cap_frames >= 120) { cap_w(9); fclose(cap_f); cap_f = NULL; cap_state = 0; } return; }
     if (cap_state != 1) return;
     char pth[300]; snprintf(pth, sizeof pth, "%sm3gdump%d.bin", fs_dir, cap_n++ % 10);
     cap_f = fopen(pth, "wb"); if (!cap_f) { cap_state = 0; return; }
-    cap_state = 2; cap_nid = 0;
+    cap_state = 3; cap_nid = 0; cap_cnt = 0;
 }
 static void cap_clear_rec(slot_t *a) {
-    if (cap_state != 2 || !cap_f) return;
+    if ((cap_state != 2 && cap_state != 3) || !cap_f) return;
     cap_w(1); for (int i = 0; i < 10; i++) cap_w(a[i]);
     cap_arr(a[0], 2, 0); if (a[1]) cap_arr(a[1], 2, 0);
 }
 static void cap_render(slot_t *a) {
     static const int esz[13] = { 2, 2, 4, 4, 2, 1, 1, 2, 1, 2, 1, 4, 4 };
-    if (cap_state != 2 || !cap_f) return;
+    if ((cap_state != 2 && cap_state != 3) || !cap_f) return;
+    cap_cnt++;
     for (int i = 0; i < 13; i++) if (a[i]) cap_arr(a[i], esz[i], i >= 2);
     cap_w(2); for (int i = 0; i < 13; i++) cap_w(a[i]);
 }
@@ -850,7 +856,7 @@ static void bench_core(void) {
         }
         free(fb); free(tex);
     }
-    /* G: the paths a typical 3D game uses: 128x128 texture, long spans, depth buffer, per-config ns/px */
+    /* G: the paths Deep 3D uses: 128x128 texture, long spans, depth buffer, per-config ns/px */
     {
         px_t *fb = malloc(240 * 320 * 2); px_t *tex = malloc(128 * 128 * 2); uint16_t *db = malloc(240 * 320 * 2); uint8_t *ta = malloc(128 * 128);
         if (fb && tex && db && ta) {
