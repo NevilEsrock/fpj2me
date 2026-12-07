@@ -135,7 +135,7 @@ static void g_tri(slot_t *a) {
 
 /* Triangle with a strict area rule (pixel centres, top-left rule): neighbouring triangles of a polygon tile exactly,
    thin/degenerate triangles draw nothing, and alpha blending never hits a pixel twice. Used by DirectGraphics. */
-/* ---- debug capture (config: dump_poly = 1, press # in a game): the last translucent polygons/triangles drawn */
+/* ---- debug capture (config: dump_poly = 1, press 0 in a game): the last translucent polygons/triangles drawn */
 int gfx_dump_poly = 0;
 void m3g_cap_arm(void); void m3g_cap_stop(void); void m3g_cap_frame(void);
 #define DP_N 96
@@ -623,7 +623,7 @@ static void g_pollKey(slot_t *a) {
     while (plat_key_poll(&raw, &down)) {
         int k = map_key(raw);
         if (!k) continue;
-        if (gfx_dump_poly && k == 0x23) { if (down) { char pth[260]; snprintf(pth, sizeof pth, "%spolydump.txt", fs_dir); gfx_dump_write(pth); m3g_cap_arm(); } else m3g_cap_stop(); }
+        if (gfx_dump_poly && k == 0x30) { if (down) { char pth[260]; snprintf(pth, sizeof pth, "%spolydump.txt", fs_dir); gfx_dump_write(pth); m3g_cap_arm(); } else m3g_cap_stop(); }
         if (gfx_diag_keys && (k == 0x31 || k == 0x33 || k == 0x37 || k == 0x39)) {
             int v = k == 0x31 || k == 0x33 ? -1 : -2;            /* up for 1,3  down for 7,9 */
             int h = k == 0x31 || k == 0x37 ? -3 : -4;            /* left for 1,7  right for 3,9 */

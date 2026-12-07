@@ -59,7 +59,7 @@ static inline px_t to565(int argb) { return (px_t)((((argb >> 16) & 255) >> 3) <
 static unsigned st_calls, st_ms, st_px, st_spans;
 unsigned pf_n3_ms;
 
-/* ---- 3D frame dump (config dump_poly=1, press # in a game): records every N3.clear/N3.render call of the NEXT whole frame to m3gdumpN.bin */
+/* ---- 3D frame dump (config dump_poly=1, press 0 in a game): records every N3.clear/N3.render call of the NEXT whole frame to m3gdumpN.bin */
 #include <stdio.h>
 extern const char *fs_dir;
 static int cap_state, cap_n; static FILE *cap_f; static uint32_t cap_ids[512]; static int cap_nid;

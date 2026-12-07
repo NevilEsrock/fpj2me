@@ -357,12 +357,8 @@ int plat_flip(void) {
 int plat_key_poll(int *code, int *down) {
 	int key, type = sys_event(&key);
 	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) {
-		static int held; int k = key & 0x7fff, bit = k == 0x01 ? 1 : k == 0x08 ? 2 : k == 0x09 ? 4 : 0;
-		if (bit) {
-			int was = held, pwr = key & 0x8000;   /* the power key has no code of its own: it only sets bit 15 on the other keys */
-			if (type == EVENT_KEYDOWN) held |= bit; else held &= ~bit;
-			if ((held == 7 && was != 7) || (type == EVENT_KEYDOWN && pwr && (bit & 6) && (held & 6) == 6)) con_toggle();
-		}
+		/* dial + power: the power key has no code of its own, it only sets bit 15 on the key pressed while it is held */
+		if (type == EVENT_KEYDOWN && key == (0x01 | 0x8000)) con_toggle();
 	}
 	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) { *code = key_remap(key & 0x7fff); *down = type == EVENT_KEYDOWN; return 1; }
 	if (type == EVENT_QUIT) plat_exit(0);
