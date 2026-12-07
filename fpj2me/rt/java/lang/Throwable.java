@@ -10,5 +10,6 @@ public class Throwable {
         return m != null ? n + ": " + m : n;
     }
     private static native String where0(Throwable t);
+    public String fpWhere() { return where0(this); }
     public void printStackTrace() { System.err.println(this); String w = where0(this); if (w != null) System.err.print(w); }
 }

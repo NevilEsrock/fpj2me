@@ -22,7 +22,7 @@ public class Timer implements Runnable {
                     /* Phone VMs were lenient: only the failing task is dropped, the Timer and its other tasks keep running
                        (games switch screens and leave an old task behind that fails on a cleared field). */
                     synchronized (this) { due.cancelled = true; tasks.removeElement(due); }
-                    if (failures++ < 3) { System.out.println("TimerTask dropped:"); System.out.println(e.getClass().getName()); if (e.getMessage() != null) System.out.println(e.getMessage()); e.printStackTrace(); }   /* one item per line: the phone screen clips long lines */
+                    if (failures++ < 3) { System.out.println("TimerTask dropped:"); System.out.println(e.getClass().getName()); if (e.getMessage() != null) System.out.println(e.getMessage()); String w = e.fpWhere(); System.out.println(w != null ? w : "(no trace)"); }   /* one item per line: the phone screen clips long lines */
                 }
                 continue;
             }
