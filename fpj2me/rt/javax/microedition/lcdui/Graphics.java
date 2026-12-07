@@ -105,10 +105,13 @@ public class Graphics {
     public void drawChars(char[] d, int off, int len, int x, int y, int anchor) { drawSubstring(new String(d, off, len), 0, len, x, y, anchor); }
     public void drawImage(Image im, int x, int y, int anchor) {
         if (im == null) throw new NullPointerException();
-        if (Gfx.region(this, im, 0, 0, im.w, im.h, 0, x, y, anchor) != 0) { im.px(); Gfx.region(this, im, 0, 0, im.w, im.h, 0, x, y, anchor); }
+        Gfx.blit(pix, w, x0, y0, x1, y1, im.px(), im.w, im.alpha, 0, 0, im.w, im.h, ax(x, im.w, anchor) + tx, ay(y, im.h, anchor) + ty, 0);
     }
     public void drawRegion(Image im, int sx, int sy, int sw, int sh, int tr, int dx, int dy, int anchor) {
-        if (Gfx.region(this, im, sx, sy, sw, sh, tr, dx, dy, anchor) != 0) { im.px(); Gfx.region(this, im, sx, sy, sw, sh, tr, dx, dy, anchor); }
+        if (im == null) throw new NullPointerException();
+        if (tr < 0 || tr > 7 || sx < 0 || sy < 0 || sw < 0 || sh < 0 || sx + sw > im.w || sy + sh > im.h) throw new IllegalArgumentException();
+        int tw = tr >= 4 ? sh : sw, th = tr >= 4 ? sw : sh;
+        Gfx.blit(pix, w, x0, y0, x1, y1, im.px(), im.w, im.alpha, sx, sy, sw, sh, ax(dx, tw, anchor) + tx, ay(dy, th, anchor) + ty, tr);
     }
     public void drawRGB(int[] rgb, int off, int scan, int x, int y, int rw, int rh, boolean alpha) {
         if (rgb == null) throw new NullPointerException();
