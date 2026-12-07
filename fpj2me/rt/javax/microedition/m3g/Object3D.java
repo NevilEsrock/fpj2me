@@ -1,7 +1,7 @@
 package javax.microedition.m3g;
 import java.util.Vector;
 public abstract class Object3D {
-    int userID; Object userObject; Vector tracks;
+    boolean refd; int userID; Object userObject; Vector tracks;
     public int getUserID() { return userID; }
     public void setUserID(int id) { userID = id; }
     public Object getUserObject() { return userObject; }

@@ -42,7 +42,7 @@ public class Loader {
     }
     private static Object3D[] load(byte[] d, int off, String base) throws IOException {
         for (int i = 0; i < 12; i++) if (d[off + i] != SIG[i]) throw new IOException("not an M3G file");
-        refd = new Vector(); int p = off + 12; int lim = d.length;
+        int p = off + 12; int lim = d.length;
         if (p + 21 <= d.length && d[p] == 0 && d[p + 9] == 0) { int tf = (d[p + 17] & 255) | ((d[p + 18] & 255) << 8) | ((d[p + 19] & 255) << 16) | ((d[p + 20] & 255) << 24); if (tf > 12 && off + tf <= d.length) lim = off + tf; }   // header holds the file's total size: stop there (games pack several files in one array)
         Vector objs = new Vector(); Vector roots = new Vector(); objs.addElement(null); // 1-based
         Vector fix = new Vector(); // deferred reference resolution records: Object[]{obj, kind, int[]/data}
@@ -63,12 +63,10 @@ public class Loader {
         // resolve forward references (stored as int indices)
         for (int i = 0; i < fix.size(); i++) ((Runnable) fix.elementAt(i)).run();
         // roots: objects not referenced by another object (spec: all top-level objects); here: return all except header/ext refs that are scene roots
-        for (int i = 1; i < objs.size(); i++) { Object3D o = (Object3D) objs.elementAt(i); if (o != null && !refd.contains(o)) roots.addElement(o); }
-        refd = new Vector();
+        for (int i = 1; i < objs.size(); i++) { Object3D o = (Object3D) objs.elementAt(i); if (o != null && !o.refd) roots.addElement(o); }
         Object3D[] out = new Object3D[roots.size()]; roots.copyInto(out); return out;
     }
-    static Vector refd = new Vector();
-    static Object3D ref(Vector objs, int i) { if (i <= 0 || i >= objs.size()) return null; Object3D o = (Object3D) objs.elementAt(i); if (o != null && !refd.contains(o)) refd.addElement(o); return o; }
+    static Object3D ref(Vector objs, int i) { if (i <= 0 || i >= objs.size()) return null; Object3D o = (Object3D) objs.elementAt(i); if (o != null) o.refd = true; return o; }
     private static void obj3d(final Object3D o, R r, final Vector objs, Vector fix) {
         o.userID = r.i32(); int tc = r.i32(); final int[] ti = new int[tc]; for (int i = 0; i < tc; i++) ti[i] = r.i32();
         int up = r.i32(); for (int i = 0; i < up; i++) { r.i32(); int l = r.i32(); r.p += l; }

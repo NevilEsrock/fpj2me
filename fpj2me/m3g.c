@@ -1126,6 +1126,26 @@ static void m3d_drawtris(slot_t *a) {
 }
 
 /* Nokia DirectGraphics.drawPixels(byte[]...) conversion to ARGB with flip/rotate (Java version: ~5000 bytecodes per call) */
+static void i2d_cv(slot_t *a) {
+    if (!a[0] || !a[2]) return;
+    uint16_t *pix = (uint16_t *)ARR16(a[0]); uint8_t *al = a[1] ? ARR8(a[1]) : NULL; const uint8_t *d = ARR8(a[2]);
+    int fmt = a[3], x = a[4], y = a[5], w = a[6], width = a[7], height = a[8];
+    for (int j = 0; j < height; j++) {
+        uint16_t *po = pix + (y + j) * w + x; uint8_t *ao = al ? al + (y + j) * w + x : NULL;
+        for (int i = 0; i < width; i++) {
+            unsigned r, g, b, aa = 255;
+            switch (fmt) {
+            case 96: r = g = b = 255; aa = *d++; break;
+            case 97: r = g = b = *d++; break;
+            case 98: r = g = b = d[0]; aa = d[1]; d += 2; break;
+            case 99: r = d[0]; g = d[1]; b = d[2]; d += 3; break;
+            default: r = d[0]; g = d[1]; b = d[2]; aa = d[3]; d += 4; break;
+            }
+            po[i] = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+            if (ao) ao[i] = (uint8_t)aa;
+        }
+    }
+}
 static void m3d_dpx(slot_t *a) {
     if (!a[0] || !a[2]) return;
     const uint8_t *p = (const uint8_t *)(OW(a[0]) + 2), *mk = a[1] ? (const uint8_t *)(OW(a[1]) + 2) : NULL; uint32_t *out = (uint32_t *)ARR32(a[2]);
@@ -1160,6 +1180,7 @@ static void m3d_dpx(slot_t *a) {
     }
 }
 struct { const char *key; native_fn fn; } m3g_natives[] = {
+    { "javax/microedition/m3g/Image2D.cv([S[B[BIIIIII)V", i2d_cv },
     { "com/nokia/mid/ui/DirectUtils$DG.dpx([B[B[IIIIIIII)V", m3d_dpx },
     { "com/nokia/mid/m3d/M3D.mulm([F[F)V", m3d_mulm },
     { "com/nokia/mid/m3d/M3D.drawtris([I[I[I[B[B[B[F[F[I)V", m3d_drawtris },

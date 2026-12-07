@@ -41,21 +41,9 @@ public class Image2D extends Object3D {
     public void set(int x, int y, int width, int height, byte[] image) { if (image == null) throw new NullPointerException(); if (!mutable) throw new IllegalStateException(); set(x, y, width, height, image, true); }
     private void set(int x, int y, int width, int height, byte[] d, boolean chk) {
         if (x < 0 || y < 0 || width < 0 || height < 0 || x + width > w || y + height > h || d.length < width * height * bpp(fmt)) throw new IllegalArgumentException();
-        int bp = bpp(fmt), q = 0;
-        for (int j = 0; j < height; j++) for (int i = 0; i < width; i++) {
-            int o = (y + j) * w + x + i, r, g, b, a = 255;
-            switch (fmt) {
-                case ALPHA: r = g = b = 255; a = d[q] & 0xff; break;
-                case LUMINANCE: r = g = b = d[q] & 0xff; break;
-                case LUMINANCE_ALPHA: r = g = b = d[q] & 0xff; a = d[q + 1] & 0xff; break;
-                case RGB: r = d[q] & 0xff; g = d[q + 1] & 0xff; b = d[q + 2] & 0xff; break;
-                default: r = d[q] & 0xff; g = d[q + 1] & 0xff; b = d[q + 2] & 0xff; a = d[q + 3] & 0xff; break;
-            }
-            q += bp;
-            pix[o] = (short) (((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
-            if (al != null) al[o] = (byte) a;
-        }
+        cv(pix, al, d, fmt, x, y, w, width, height);
     }
+    static native void cv(short[] pix, byte[] al, byte[] d, int fmt, int x, int y, int w, int width, int height);
     public boolean isMutable() { return mutable; }
     public int getFormat() { return fmt; }
     public int getWidth() { return w; }
