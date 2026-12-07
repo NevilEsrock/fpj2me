@@ -590,7 +590,11 @@ flip:
         if (t - t0 >= 5000) { printf("[fpjvm] %d frames in %d ms = %d.%d fps, heap free %u KB", n, (int)(t - t0), (int)(n * 1000 / (t - t0)), (int)(n * 10000 / (t - t0) % 10), (unsigned)(heap_free_bytes() >> 10));
         { static unsigned l_i, l_g, l_n; unsigned ci = pf_idle_ms, cg = pf_gc_ms, cn = pf_n3_ms; printf("  | per window: idle %u ms, GC %u ms, N3.render %u ms", ci - l_i, cg - l_g, cn - l_n); l_i = ci; l_g = cg; l_n = cn; }
         { extern int swap_on; extern unsigned swap_stats(unsigned *, unsigned *); if (swap_on) { unsigned r, rk, e = swap_stats(&r, &rk); printf("  | swap: %u evicted, %u restored (%u KB)", e, r, rk); } }
-        printf("\n"); fflush(stdout); t0 = t; n = 0; }
+        printf("\n"); fflush(stdout);
+#ifdef JZ_PROF
+        { extern void jz_report(void); static int snaps; if (n <= 4 && t - t0 >= 12000 && snaps < 4) { snaps++; printf("[prof] --- snapshot after a slow window (loading?) ---\n"); jz_report(); fflush(stdout); } }
+#endif
+        t0 = t; n = 0; }
     }
     return 0;
 }
