@@ -1079,6 +1079,9 @@ static void m3d_drawtris(slot_t *a) {
     int w = c[0], h = c[1], vSize = c[2], vstep = c[3], tstep = c[4], count = c[5], fl = c[6], first = c[14];
     int useTex = (fl & 4) && tp && tex;
     int vlen = ALEN(a[3]), tlen = a[4] ? ALEN(a[4]) : 0;
+    /* byte texture coordinates are raw (0/1 = the whole texture, as in GL); old-style 0..255 data is normalized */
+    float tscale = 1.0f / 255.0f;
+    if (useTex) { int big = 0; for (int q = 0; q < tlen; q++) { int v = tp[q]; if (v > 1 || v < -1) { big = 1; break; } } if (!big) tscale = 1.0f; }
     float m[16];
     for (int cc = 0; cc < 4; cc++) for (int r = 0; r < 4; r++) {
         float s = 0; for (int k = 0; k < 4; k++) s += b2f(pr[k * 4 + r]) * b2f(mv[cc * 4 + k]);
@@ -1100,7 +1103,7 @@ static void m3d_drawtris(slot_t *a) {
                 o->p[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
                 o->p[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
                 o->p[3] = m[3] * x + m[7] * y + m[11] * z + m[15];
-                if (useTex) { if (q + 1 >= tlen) return; o->p[4] = (tp[q] & 255) / 255.0f; o->p[5] = (tp[q + 1] & 255) / 255.0f; }
+                if (useTex) { if (q + 1 >= tlen) return; o->p[4] = (tscale == 1.0f ? (float)tp[q] : (tp[q] & 255) * tscale); o->p[5] = (tscale == 1.0f ? (float)tp[q + 1] : (tp[q + 1] & 255) * tscale); }
                 if (id < 256) { cache[id] = *o; stamp[id] = gen; }
             }
         }
@@ -1121,7 +1124,43 @@ static void m3d_drawtris(slot_t *a) {
         }
     }
 }
+
+/* Nokia DirectGraphics.drawPixels(byte[]...) conversion to ARGB with flip/rotate (Java version: ~5000 bytecodes per call) */
+static void m3d_dpx(slot_t *a) {
+    if (!a[0] || !a[2]) return;
+    const uint8_t *p = (const uint8_t *)(OW(a[0]) + 2), *mk = a[1] ? (const uint8_t *)(OW(a[1]) + 2) : NULL; uint32_t *out = (uint32_t *)ARR32(a[2]);
+    int off = a[3], scan = a[4], w = a[5], h = a[6], bits = a[7], mode = a[8], m = a[9];
+    int plen = ALEN(a[0]), mlen = a[1] ? ALEN(a[1]) : 0, rot = m & 0x1ff, fh = (m & 8192) != 0, fv = (m & 16384) != 0;
+    if (ALEN(a[2]) < w * h) return;
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+        uint32_t v, al = 255, px;
+        if (bits == 8) {
+            int k = off + j * scan + i; if (k < 0 || k >= plen) { px = 0; goto put; }
+            v = p[k]; if (mk && k < mlen && mk[k] == 0) al = 0;
+            if (mode == 2) px = al << 24 | ((v >> 5) * 255 / 7) << 16 | (((v >> 2) & 7) * 255 / 7) << 8 | (v & 3) * 85;
+            else px = al << 24 | v * 0x010101u;
+        } else {
+            int k, sh;
+            if (mode == 1) {   /* 8 pixels per byte down a column; the offset counts pixels */
+                int yy = off / scan + j, xx = off % scan + i; k = (yy >> 3) * scan + xx; sh = yy & 7;
+                if (k < 0 || k >= plen) { px = 0; goto put; }
+                v = (p[k] >> sh) & 1; if (mk && (k >= mlen || !((mk[k] >> sh) & 1))) al = 0;
+            } else {
+                int per = 8 / bits, pix = off + j * scan + i; k = pix / per; sh = (per - 1 - pix % per) * bits;
+                if (k < 0 || k >= plen) { px = 0; goto put; }
+                v = (p[k] >> sh) & ((1 << bits) - 1); if (mk && (k >= mlen || !((mk[k] >> sh) & ((1 << bits) - 1)))) al = 0;
+            }
+            if (bits == 1) v ^= 1;
+            px = al << 24 | (v * 255 / ((1 << bits) - 1)) * 0x010101u;
+        }
+    put:;
+        { int i1 = fh ? w - 1 - i : i, j1 = fv ? h - 1 - j : j, d;
+          if (rot == 180) d = w * h - 1 - (j1 * w + i1); else if (rot == 90) d = i1 * h + (h - 1 - j1); else if (rot == 270) d = (w - 1 - i1) * h + j1; else d = j1 * w + i1;
+          out[d] = px; }
+    }
+}
 struct { const char *key; native_fn fn; } m3g_natives[] = {
+    { "com/nokia/mid/ui/DirectUtils$DG.dpx([B[B[IIIIIIII)V", m3d_dpx },
     { "com/nokia/mid/m3d/M3D.mulm([F[F)V", m3d_mulm },
     { "com/nokia/mid/m3d/M3D.drawtris([I[I[I[B[B[B[F[F[I)V", m3d_drawtris },
     { "com/nokia/mid/m3d/M3D.rast([I[III[F[F[FI[IIIIIIII)V", m3d_rast },

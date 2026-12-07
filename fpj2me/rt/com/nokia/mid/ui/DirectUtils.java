@@ -47,43 +47,16 @@ public class DirectUtils {
             }
             g.drawRGB(a, 0, w, x, y, w, h, tr);
         }
+        private static native void dpx(byte[] p, byte[] mask, int[] out, int off, int scan, int w, int h, int bits, int mode, int m);
+        private static int[] scratch = new int[0];
         public void drawPixels(byte[] p, byte[] mask, int off, int scan, int x, int y, int w, int h, int m, int f) {
-            int[] a = new int[w * h];
             int bits = f == TYPE_BYTE_1_GRAY || f == TYPE_BYTE_1_GRAY_VERTICAL ? 1 : f == TYPE_BYTE_2_GRAY ? 2 : f == TYPE_BYTE_4_GRAY ? 4 : 8;
-            boolean vert = f == TYPE_BYTE_1_GRAY_VERTICAL;
-            for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
-                int v, al = 255;
-                if (bits == 8) {
-                    int k = off + j * scan + i; v = p[k] & 0xff;
-                    if (mask != null && mask[k] == 0) al = 0;
-                    v = f == TYPE_BYTE_332_RGB ? 0 : v;
-                    a[j * w + i] = f == TYPE_BYTE_332_RGB ? (al << 24) | (((p[k] & 0xff) >> 5) * 255 / 7 << 16) | ((((p[k] & 0xff) >> 2) & 7) * 255 / 7 << 8) | ((p[k] & 3) * 85) : (al << 24) | (v * 0x010101);
-                    continue;
-                }
-                int per = 8 / bits;
-                if (vert) {   // 8 pixels per byte down a column; the offset counts pixels
-                    int yy = off / scan + j, xx = off % scan + i, k = (yy >> 3) * scan + xx, bi = yy & 7;
-                    v = (p[k] >> bi) & 1; if (mask != null && ((mask[k] >> bi) & 1) == 0) al = 0;
-                } else {
-                    int pix = off + j * scan + i; int k = pix / per, sh = (per - 1 - pix % per) * bits;
-                    v = (p[k] >> sh) & ((1 << bits) - 1);
-                    if (mask != null && ((mask[k] >> sh) & ((1 << bits) - 1)) == 0) al = 0;
-                }
-                if (bits == 1) v ^= 1;   // Nokia 1-bit gray: a set bit is black (matches J2ME Loader on real game data)
-                int g8 = v * 255 / ((1 << bits) - 1);
-                a[j * w + i] = (al << 24) | g8 * 0x010101;
-            }
-            int rw = w, rh = h;
-            if ((m & 8192) != 0) for (int j = 0; j < h; j++) for (int i = 0; i < w / 2; i++) { int t = a[j * w + i]; a[j * w + i] = a[j * w + w - 1 - i]; a[j * w + w - 1 - i] = t; }
-            if ((m & 16384) != 0) for (int j = 0; j < h / 2; j++) for (int i = 0; i < w; i++) { int t = a[j * w + i]; a[j * w + i] = a[(h - 1 - j) * w + i]; a[(h - 1 - j) * w + i] = t; }
-            int rot = m & 0x1ff;
-            if (rot == 90 || rot == 180 || rot == 270) {
-                int[] r = new int[w * h];
-                if (rot == 180) { for (int q = 0; q < w * h; q++) r[w * h - 1 - q] = a[q]; }
-                else { rw = h; rh = w; for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { if (rot == 90) r[i * h + (h - 1 - j)] = a[j * w + i]; else r[(w - 1 - i) * h + j] = a[j * w + i]; } }
-                a = r;
-            }
-            g.drawRGB(a, 0, rw, x, y, rw, rh, mask != null);
+            int mode = f == TYPE_BYTE_1_GRAY_VERTICAL ? 1 : f == TYPE_BYTE_332_RGB ? 2 : 0;
+            if (scratch.length < w * h) scratch = new int[w * h];
+            dpx(p, mask, scratch, off, scan, w, h, bits, mode, m);
+            int rot = m & 0x1ff, rw = w, rh = h;
+            if (rot == 90 || rot == 270) { rw = h; rh = w; }
+            g.drawRGB(scratch, 0, rw, x, y, rw, rh, mask != null);
         }
         private boolean vis() { return (argb >>> 24) != 0; }
         private void col(int c) { argb = c; g.setColor(c & 0xffffff); }
