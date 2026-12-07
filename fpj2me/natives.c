@@ -436,11 +436,99 @@ static void i_seg_isect(slot_t *a) {
     if (t >= 0.0f && t <= 1.0f && u >= 0.0f && u <= 1.0f) r.f = t; else r.f = -1.0f;
     a[0] = r.u;
 }
+
+/* Baltoro 2D racing game: baltorogames/e/g.a(Lr;Lr;)Z  collision of a moving point against the two polylines (c with index a, d with index b).
+   Same float operations in the same order as the bytecode (single-precision, sqrt through double like Math.sqrt), so results are bit-identical. */
+static struct { int init, ok, c, d, a, b, vec_ed, vec_ec, rh, ri, rstat; Class *rc; } gk;
+static int fslot(const char *cls, const char *name, const char *desc, int stat, Class **cp) {
+    Class *c = class_find(cls); if (!c) return -1; if (cp) *cp = c;
+    for (int i = 0; i < c->nfields; i++) if (((c->fields[i].access & ACC_STATIC) != 0) == stat && !strcmp(c->fields[i].name, name) && !strcmp(c->fields[i].desc, desc)) return c->fields[i].slot;
+    return -1;
+}
+#ifndef CLS
+#define CLS(o) ((Class *)R2P(OW(o)[0]))
+#endif
+static inline float gF(ref_t o, int s) { fbits x; x.u = OW(o)[s]; return x.f; }
+static inline void sF(ref_t o, int s, float v) { fbits x; x.f = v; OW(o)[s] = x.u; }
+static inline float fsq(float x) { return (float)sqrt((double)x); }
+static ref_t gk_at(ref_t vec, int i) {
+    int n = (int)OW(vec)[gk.vec_ec];
+    if (i < 0 || i >= n) { vm_throw("java/lang/ArrayIndexOutOfBoundsException", NULL); return 0; }
+    ref_t e = (ref_t)OW((ref_t)OW(vec)[gk.vec_ed])[2 + i];
+    if (!e) { vm_throw("java/lang/NullPointerException", NULL); return 0; }
+    if (CLS(e) != gk.rc) { vm_throw("java/lang/ClassCastException", NULL); return 0; }
+    return e;
+}
+/* returns 1 hit, 0 none, -1 exception */
+static int gk_half(ref_t self, int fv, int fi, ref_t P, ref_t V, int sub) {
+    ref_t vec = (ref_t)OW(self)[fv];
+    if (!vec) { vm_throw("java/lang/NullPointerException", NULL); return -1; }
+    int n = (int)OW(vec)[gk.vec_ec]; if (n == 0) return 0;
+    int idx = (int)OW(self)[fi] - 5; if (idx < 0) idx += n;
+    for (int k = 0; k < n; k++) {
+        int i9 = (idx + k) % n, i10 = (idx + k + 1) % n;
+        ref_t A = gk_at(vec, i9); if (!A) return -1;
+        ref_t B = gk_at(vec, i10); if (!B) return -1;
+        float Ph = gF(P, gk.rh), Pi = gF(P, gk.ri), Vh = gF(V, gk.rh), Vi = gF(V, gk.ri);
+        slot_t q[8]; fbits u[8] = { {.f = Ph}, {.f = Pi}, {.f = Ph + Vh}, {.f = Pi + Vi}, {.f = gF(A, gk.rh)}, {.f = gF(A, gk.ri)}, {.f = gF(B, gk.rh)}, {.f = gF(B, gk.ri)} };
+        for (int e = 0; e < 8; e++) q[e] = u[e].u;
+        i_seg_isect(q); fbits tr; tr.u = (uint32_t)q[0]; float t = tr.f;
+        if (t < 0.0f || !(t <= 1.0f)) continue;
+        float d1 = (gF(B, gk.rh) - gF(A, gk.rh)) * Vh + (gF(B, gk.ri) - gF(A, gk.ri)) * Vi;
+        float x8 = Ph + t * Vh, y14 = Pi + t * Vi;
+        float len = fsq(Vh * Vh + Vi * Vi);
+        float t13 = t * len;
+        float rem = (len - t13) * 0.85f;
+        ref_t E = d1 > 0.0f ? B : A;
+        float dx = gF(E, gk.rh) - x8, dy = gF(E, gk.ri) - y14;
+        float L = fsq(dx * dx + dy * dy);
+        if (L > rem) { dx = dx / L; dy = dy / L; dx = dx * rem; dy = dy * rem; x8 = x8 + dx; y14 = y14 + dy; }
+        else {
+            x8 = gF(E, gk.rh); y14 = gF(E, gk.ri);
+            if (d1 > 0.0f) { i9 = (i9 + 1) % n; i10 = (i10 + 1) % n; }
+            else { i9 = (i9 - 1 + n) % n; i10 = (i10 - 1 + n) % n; }
+            A = gk_at(vec, i9); if (!A) return -1;
+            B = gk_at(vec, i10); if (!B) return -1;
+        }
+        ref_t S = (ref_t)gk.rc->statics[gk.rstat];
+        if (!S) { vm_throw("java/lang/NullPointerException", NULL); return -1; }
+        sF(S, gk.ri, gF(B, gk.rh) - gF(A, gk.rh));
+        sF(S, gk.rh, -(gF(B, gk.ri) - gF(A, gk.ri)));
+        { float sh = gF(S, gk.rh), si = gF(S, gk.ri); float sl = fsq(sh * sh + si * si);
+          if (sl > 0.0f) { sF(S, gk.rh, sh / sl); sF(S, gk.ri, si / sl); } else { sF(S, gk.rh, 0.0f); sF(S, gk.ri, 0.0f); } }
+        if (sub) { x8 = x8 - 0.03f * gF(S, gk.rh); y14 = y14 - 0.03f * gF(S, gk.ri); }   /* the second polyline pushes the other way */
+        else { x8 = x8 + 0.03f * gF(S, gk.rh); y14 = y14 + 0.03f * gF(S, gk.ri); }
+        sF(V, gk.rh, x8 - Ph); sF(V, gk.ri, y14 - Pi);
+        OW(self)[fi] = (uint32_t)i9;
+        return 1;
+    }
+    return 0;
+}
+static void i_baltoro_coll(slot_t *a) {
+    if (!gk.init) {
+        gk.init = 1;
+        Class *vc = class_find("java/util/Vector"), *gc = NULL;
+        gk.vec_ed = fslot("java/util/Vector", "elementData", "[Ljava/lang/Object;", 0, NULL); gk.vec_ec = fslot("java/util/Vector", "elementCount", "I", 0, NULL);
+        gk.c = fslot("baltorogames/e/g", "c", "Ljava/util/Vector;", 0, &gc); gk.d = fslot("baltorogames/e/g", "d", "Ljava/util/Vector;", 0, NULL);
+        gk.a = fslot("baltorogames/e/g", "a", "I", 0, NULL); gk.b = fslot("baltorogames/e/g", "b", "I", 0, NULL);
+        gk.rh = fslot("baltorogames/e/r", "h", "F", 0, &gk.rc); gk.ri = fslot("baltorogames/e/r", "i", "F", 0, NULL);
+        gk.rstat = fslot("baltorogames/e/r", "a", "Lbaltorogames/e/r;", 1, NULL);
+        gk.ok = vc && gk.vec_ed >= 0 && gk.vec_ec >= 0 && gk.c >= 0 && gk.d >= 0 && gk.a >= 0 && gk.b >= 0 && gk.rh >= 0 && gk.ri >= 0 && gk.rstat >= 0 && gk.rc;
+        if (!gk.ok) { die("baltoro collision intrinsic: fields missing"); }
+    }
+    ref_t self = (ref_t)a[0], P = (ref_t)a[1], V = (ref_t)a[2];
+    if (!self || !P || !V) { vm_throw("java/lang/NullPointerException", NULL); return; }
+    int r = gk_half(self, gk.c, gk.a, P, V, 0);
+    if (r == 0) r = gk_half(self, gk.d, gk.b, P, V, 1);
+    if (r < 0) return;
+    a[0] = (slot_t)r;
+}
 static const struct { const char *cls, *name, *desc; uint32_t len, hash; native_fn fn; } intr_tab[] = {
     { "dt", "a", "(J)I",       89, 3874921321u, i_dt_sqrt },
     { "dt", "d", "(I)I",       55, 1280838234u, i_dt_rsqrt },
     { "bn", "a", "(Lx;Lx;)Lx;", 249, 1022653626u, i_bn_xform },
     { "baltorogames/a/c", "a", "(FFFFFFFF)F", 109, 2681964199u, i_seg_isect },
+    { "baltorogames/e/g", "a", "(Lbaltorogames/e/r;Lbaltorogames/e/r;)Z", 1414, 2692259011u, i_baltoro_coll },
     { NULL, NULL, NULL, 0, 0, NULL }
 };
 native_fn intrinsic_lookup(const char *cls, const char *name, const char *desc, const uint8_t *code, uint32_t len) {
