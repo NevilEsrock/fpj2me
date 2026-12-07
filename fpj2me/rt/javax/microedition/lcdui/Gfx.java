@@ -7,6 +7,7 @@ final class Gfx {
     static native void alpha(int a);
     static native void poly(short[] p, int stride, int cx0, int cy0, int cx1, int cy1, int[] xs, int xo, int[] ys, int yo, int n, int tx, int ty, int c);
     static native void arc(short[] p, int stride, int cx0, int cy0, int cx1, int cy1, int x, int y, int w, int h, int st, int ar, int c, int fill);
+    static native int region(Graphics g, Image im, int sx, int sy, int sw, int sh, int tr, int x, int y, int anchor);
     static native void blit(short[] d, int ds, int cx0, int cy0, int cx1, int cy1, short[] s, int ss, byte[] al, int sx, int sy, int sw, int sh, int dx, int dy, int tr);
     static native void drawRGB(short[] d, int ds, int cx0, int cy0, int cx1, int cy1, int[] rgb, int off, int scan, int x, int y, int w, int h, int pa);
     static native void getRGB(short[] p, byte[] al, int stride, int[] out, int off, int scan, int x, int y, int w, int h);

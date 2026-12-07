@@ -273,44 +273,89 @@ static void g_arc(slot_t *a) {
 
 /* ---------------------------------------------------------------- blit */
 /* blit(dst, dstride, cx0,cy0,cx1,cy1, src, sstride, alpha, sx,sy,sw,sh, dx,dy, transform) */
-static void g_blit(slot_t *a) {
-    NPE(a[0]); NPE(a[6]);
-    px_t *dst = ARR16(a[0]); int dstr = a[1], cx0 = a[2], cy0 = a[3], cx1 = a[4], cy1 = a[5];
-    px_t *src = ARR16(a[6]); int sstr = a[7]; uint8_t *al = a[8] ? ARR8(a[8]) : NULL;
-    int sx = a[9], sy = a[10], sw = a[11], sh = a[12], dx = a[13], dy = a[14], tr = a[15];
-    int tw = (tr >= 4 && tr != 4 + 0 ? 0 : 0), th = 0;
-    int swap = tr == 4 || tr == 5 || tr == 6 || tr == 7;
-    tw = swap ? sh : sw; th = swap ? sw : sh;
+static void blit_core(px_t *dst, int dstr, int cx0, int cy0, int cx1, int cy1, const px_t *src, int sstr, const uint8_t *al, int sx, int sy, int sw, int sh, int dx, int dy, int tr) {
+    int swap = tr >= 4;
+    int tw = swap ? sh : sw, th = swap ? sw : sh;
     int i0 = 0, j0 = 0, i1 = tw, j1 = th;
     if (dx < cx0) i0 = cx0 - dx;
     if (dy < cy0) j0 = cy0 - dy;
     if (dx + i1 > cx1) i1 = cx1 - dx;
     if (dy + j1 > cy1) j1 = cy1 - dy;
     if (i0 >= i1 || j0 >= j1) return;
+    if (tr == 0) {
+        for (int j = j0; j < j1; j++) {
+            px_t *d = dst + (dy + j) * dstr + dx;
+            const px_t *s = src + (sy + j) * sstr + sx;
+            if (!al) { memcpy(d + i0, s + i0, (size_t)(i1 - i0) * 2); continue; }
+            const uint8_t *m = al + (sy + j) * sstr + sx;
+            int i = i0;
+            while (i < i1) {
+                /* four mask bytes at a time: all clear = skip, all opaque = copy */
+                if (i + 4 <= i1 && !((uintptr_t)(m + i) & 3)) {
+                    uint32_t q4 = *(const uint32_t *)(m + i);
+                    if (q4 == 0) { i += 4; continue; }
+                    if (q4 == 0xffffffffu) { d[i] = s[i]; d[i + 1] = s[i + 1]; d[i + 2] = s[i + 2]; d[i + 3] = s[i + 3]; i += 4; continue; }
+                }
+                unsigned q = m[i]; if (q == 255) d[i] = s[i]; else if (q) d[i] = blend565(d[i], s[i], q);
+                i++;
+            }
+        }
+        return;
+    }
+    /* transformed: source offset o = base + i*di + j*dj, no per-pixel switch */
+    int base, di, dj;
+    switch (tr) {
+    case 1: base = (sy + sh - 1) * sstr + sx;          di = 1;     dj = -sstr; break;
+    case 2: base = sy * sstr + sx + sw - 1;            di = -1;    dj = sstr;  break;
+    case 3: base = (sy + sh - 1) * sstr + sx + sw - 1; di = -1;    dj = -sstr; break;
+    case 4: base = sy * sstr + sx;                     di = sstr;  dj = 1;     break;
+    case 5: base = (sy + sh - 1) * sstr + sx;          di = -sstr; dj = 1;     break;
+    case 6: base = sy * sstr + sx + sw - 1;            di = sstr;  dj = -1;    break;
+    default: base = (sy + sh - 1) * sstr + sx + sw - 1; di = -sstr; dj = -1;   break;
+    }
     for (int j = j0; j < j1; j++) {
         px_t *d = dst + (dy + j) * dstr + dx;
-        if (tr == 0) {
-            const px_t *s = src + (sy + j) * sstr + sx; const uint8_t *m = al ? al + (sy + j) * sstr + sx : NULL;
-            if (!m) { memcpy(d + i0, s + i0, (size_t)(i1 - i0) * 2); continue; }
-            for (int i = i0; i < i1; i++) { unsigned q = m[i]; if (q == 255) d[i] = s[i]; else if (q) d[i] = blend565(d[i], s[i], q); }
-            continue;
-        }
-        for (int i = i0; i < i1; i++) {
-            int x, y;
-            switch (tr) {
-            case 1: x = i; y = sh - 1 - j; break;
-            case 2: x = sw - 1 - i; y = j; break;
-            case 3: x = sw - 1 - i; y = sh - 1 - j; break;
-            case 4: x = j; y = i; break;
-            case 5: x = j; y = sh - 1 - i; break;
-            case 6: x = sw - 1 - j; y = i; break;
-            default: x = sw - 1 - j; y = sh - 1 - i; break;
-            }
-            int o = (sy + y) * sstr + sx + x;
-            if (!al) d[i] = src[o];
-            else { unsigned q = al[o]; if (q == 255) d[i] = src[o]; else if (q) d[i] = blend565(d[i], src[o], q); }
-        }
+        int o = base + i0 * di + j * dj;
+        if (!al) for (int i = i0; i < i1; i++, o += di) d[i] = src[o];
+        else for (int i = i0; i < i1; i++, o += di) { unsigned q = al[o]; if (q == 255) d[i] = src[o]; else if (q) d[i] = blend565(d[i], src[o], q); }
     }
+}
+static void g_blit(slot_t *a) {
+    NPE(a[0]); NPE(a[6]);
+    blit_core(ARR16(a[0]), a[1], a[2], a[3], a[4], a[5], ARR16(a[6]), a[7], a[8] ? ARR8(a[8]) : NULL, a[9], a[10], a[11], a[12], a[13], a[14], a[15]);
+}
+/* drawRegion/drawImage in one native call: region(Graphics, Image, sx,sy,sw,sh, transform, x,y, anchor); returns 1 when the image pixels are swapped out
+   (the Java side restores them and calls again) */
+static struct { int init, gpix, gw, gx0, gy0, gx1, gy1, gtx, gty, ipix, iw, ih, ial, ilru, iclk; Class *ic; } rg;
+static int rfs(Class *c, const char *name, const char *desc, int stat) {
+    for (int i = 0; i < c->nfields; i++) if (((c->fields[i].access & ACC_STATIC) != 0) == stat && !strcmp(c->fields[i].name, name) && !strcmp(c->fields[i].desc, desc)) return c->fields[i].slot;
+    return -1;
+}
+static void g_region(slot_t *a) {
+    if (!rg.init) {
+        Class *g = class_find("javax/microedition/lcdui/Graphics"), *im = class_find("javax/microedition/lcdui/Image");
+        rg.ic = im;
+        rg.gpix = rfs(g, "pix", "[S", 0); rg.gw = rfs(g, "w", "I", 0); rg.gx0 = rfs(g, "x0", "I", 0); rg.gy0 = rfs(g, "y0", "I", 0); rg.gx1 = rfs(g, "x1", "I", 0); rg.gy1 = rfs(g, "y1", "I", 0);
+        rg.gtx = rfs(g, "tx", "I", 0); rg.gty = rfs(g, "ty", "I", 0);
+        rg.ipix = rfs(im, "pix", "[S", 0); rg.iw = rfs(im, "w", "I", 0); rg.ih = rfs(im, "h", "I", 0); rg.ial = rfs(im, "alpha", "[B", 0); rg.ilru = rfs(im, "lru", "I", 0); rg.iclk = rfs(im, "clock", "I", 1);
+        rg.init = 1;
+    }
+    ref_t g = (ref_t)a[0], im = (ref_t)a[1];
+    if (!g || !im) { vm_throw("java/lang/NullPointerException", NULL); a[0] = 0; return; }
+    const uint32_t *G = OW(g), *I = OW(im);
+    int iw = (int)I[rg.iw], ih = (int)I[rg.ih];
+    int sx = a[2], sy = a[3], sw = a[4], sh = a[5], tr = a[6], dx = a[7], dy = a[8], anchor = a[9];
+    if (tr < 0 || tr > 7 || sx < 0 || sy < 0 || sw < 0 || sh < 0 || sx + sw > iw || sy + sh > ih) { vm_throw("java/lang/IllegalArgumentException", NULL); a[0] = 0; return; }
+    if (!I[rg.ipix]) { a[0] = 1; return; }
+    ((uint32_t *)I)[rg.ilru] = (uint32_t)(++rg.ic->statics[rg.iclk]);
+    int tw = tr >= 4 ? sh : sw, th = tr >= 4 ? sw : sh;
+    /* anchors: HCENTER 1, VCENTER 2, LEFT 4, RIGHT 8, TOP 16, BOTTOM 32 */
+    int ax = (anchor & 1) ? dx - tw / 2 : (anchor & 8) ? dx - tw : dx;
+    int ay = (anchor & 32) ? dy - th : (anchor & 2) ? dy - th / 2 : dy;
+    ref_t pix = (ref_t)G[rg.gpix]; if (!pix) { a[0] = 0; return; }
+    ref_t ipx = (ref_t)I[rg.ipix], ial = (ref_t)I[rg.ial];
+    blit_core(ARR16(pix), (int)G[rg.gw], (int)G[rg.gx0], (int)G[rg.gy0], (int)G[rg.gx1], (int)G[rg.gy1], ARR16(ipx), iw, ial ? ARR8(ial) : NULL, sx, sy, sw, sh, ax + (int)G[rg.gtx], ay + (int)G[rg.gty], tr);
+    a[0] = 0;
 }
 /* drawRGB(dst,dstride,clip4, int[] rgb, off, scan, x,y,w,h, processAlpha) */
 static void g_drawRGB(slot_t *a) {
@@ -784,6 +829,7 @@ struct { const char *key; native_fn fn; } gfx_natives[] = {
     { "javax/microedition/lcdui/Gfx.swapRead(I[S[B)V", g_swapRead },
     { "javax/microedition/lcdui/Gfx.swapFrame(I)V", g_swapFrame },
 #define G "javax/microedition/lcdui/Gfx."
+    { G "region(Ljavax/microedition/lcdui/Graphics;Ljavax/microedition/lcdui/Image;IIIIIIIII)I", g_region },
     { G "fillRect([SIIIIII)V", g_fillRect },
     { G "line([SIIIIIIIIIII)V", g_line },
     { G "tri([SIIIIIIIIIIII)V", g_tri },
