@@ -694,7 +694,7 @@ static void g_fsExists(slot_t *a) {
 
 /* ---- optional swap file: immutable Images (decoded PNGs) are moved out of the Java heap when it runs full ---- */
 int swap_on = 0; char swap_path[96] = "fpjvm.swp"; uint32_t swap_cap = 4096u * 1024;
-static FILE *swf, *swr; static uint32_t swf_end, swf_nev, swf_nrest, swf_restkb; static int swf_bad;
+static FILE *swf, *swr; static int sw_dirty; static uint32_t swf_end, swf_nev, swf_nrest, swf_restkb; static int swf_bad;
 static int32_t sw_prev1, sw_prev2;   /* Image.clock at the start of the last two frames: pictures used since then are the working set */
 static Class *img_cls; static int f_w, f_h, f_pix, f_alpha, f_mut, f_swp, f_lru, f_swa;
 typedef struct { ref_t o; int32_t lru; uint32_t sz; } swcand;
@@ -740,7 +740,7 @@ static int swap_evict(uint32_t need) {
               fseek(swf, swf_end, SEEK_SET);
               if (fwrite(ARR16(o[f_pix]), 2, n, swf) != n || (hasa && fwrite(ARR8(o[f_alpha]), 1, n, swf) != n)) {
                   fprintf(stderr, "[swap] write failed, disabled\n"); swf_bad = 1; break; }
-              o[f_swp] = swf_end + 1; o[f_swa] = hasa; swf_end += tot;
+              o[f_swp] = swf_end + 1; o[f_swa] = hasa; swf_end += tot; sw_dirty = 1;
           }
           o[f_pix] = 0; o[f_alpha] = 0; freed += n * 2 + (hasa ? n : 0); swf_nev++; }
     }
@@ -756,6 +756,14 @@ static void g_swapRead(slot_t *a) {
         if (fseek(swf, off, SEEK_SET) == 0 && fread(ARR16(p), 2, n, swf) == n && (!al || fread(ARR8(al), 1, n, swf) == n)) ok = 1;
         if (!ok) {
             fflush(swf);
+            /* the USB file service keeps the tail of a written file in its own buffer until the handle is closed, so a second handle sees a short file:
+               close the write handle (that flushes it on the host) and continue writing in append mode */
+            if (sw_dirty) {
+                fclose(swf); swf = fopen(swap_path, "ab");
+                if (swr) { fclose(swr); swr = NULL; }
+                sw_dirty = 0;
+                if (!swf) { swf_bad = 1; fprintf(stderr, "[swap] cannot reopen %s\n", swap_path); vm_throw("java/lang/OutOfMemoryError", NULL); return; }
+            }
             if (!swr) swr = fopen(swap_path, "rb");
             if (swr && fseek(swr, off, SEEK_SET) == 0 && fread(ARR16(p), 2, n, swr) == n && (!al || fread(ARR8(al), 1, n, swr) == n)) ok = 1;
         }
