@@ -981,13 +981,9 @@ void m3g_report(void) {
 
 /* ---------------- Nokia M3D (com.nokia.mid.m3d) triangle rasterizer: the Java version was ~97% of the run time of those games ----------------
  * Per triangle set-up in float, per pixel in integers (barycentrics 2^30, perspective-correct texture with one 32-bit divide). */
-static void m3d_rast(slot_t *a) {
-    if (!a[0] || !a[4] || !a[5] || !a[6]) return;
-    int32_t *col = ARR32(a[0]); int32_t *dep = a[1] ? ARR32(a[1]) : NULL;
-    int w = a[2], h = a[3]; int fl = a[7]; int cull = fl & 1, cullBack = fl & 2, useTex = (fl & 4) && a[8], dtest = (fl & 8) && dep;
-    int32_t *tex = a[8] ? ARR32(a[8]) : NULL; int tw = a[9], th = a[10]; uint32_t base = (uint32_t)a[11];
-    int vx = a[12], vy = a[13], vw = a[14], vh = a[15];
-    const int32_t *v[3] = { ARR32(a[4]), ARR32(a[5]), ARR32(a[6]) };
+static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0, const int32_t *v1, const int32_t *v2, int fl, int32_t *tex, int tw, int th, uint32_t base, int vx, int vy, int vw, int vh) {
+    int cull = fl & 1, cullBack = fl & 2, useTex = (fl & 4) && tex, dtest = (fl & 8) && dep;
+    const int32_t *v[3] = { v0, v1, v2 };
     float sx[3], sy[3], sz[3], iw[3];
     for (int i = 0; i < 3; i++) {
         float ww = b2f(v[i][3]); if (ww <= 0.0001f) ww = 0.0001f; iw[i] = 1.0f / ww;
@@ -1056,7 +1052,78 @@ static void m3d_rast(slot_t *a) {
         }
     }
 }
+
+static void m3d_rast(slot_t *a) {
+    if (!a[0] || !a[4] || !a[5] || !a[6]) return;
+    m3d_tri(ARR32(a[0]), a[1] ? ARR32(a[1]) : NULL, a[2], a[3], ARR32(a[4]), ARR32(a[5]), ARR32(a[6]), a[7], a[8] ? ARR32(a[8]) : NULL, a[9], a[10], (uint32_t)a[11], a[12], a[13], a[14], a[15]);
+}
+/* m = m * t (column-major) */
+static void m3d_mulm(slot_t *a) {
+    if (!a[0] || !a[1]) return;
+    int32_t *m = ARR32(a[0]), *t = ARR32(a[1]); float r[16];
+    for (int c = 0; c < 4; c++) for (int rr = 0; rr < 4; rr++) {
+        float s = 0; for (int k = 0; k < 4; k++) s += b2f(m[k * 4 + rr]) * b2f(t[c * 4 + k]);
+        r[c * 4 + rr] = s;
+    }
+    for (int i = 0; i < 16; i++) m[i] = f2b(r[i]);
+}
+/* whole glDrawElements/glDrawArrays path: transform, near-plane clip, rasterize.
+ * cfg: 0 w, 1 h, 2 vSize, 3 vstep, 4 tstep, 5 count, 6 flags(1 cull,2 cullBack,4 tex,8 depth), 7 tw, 8 th, 9 base, 10..13 viewport, 14 first (indices==NULL) */
+typedef struct { float p[6]; } m3dv;
+static void m3d_drawtris(slot_t *a) {
+    if (!a[0] || !a[2] || !a[3] || !a[6] || !a[7]) return;
+    int32_t *col = ARR32(a[0]), *dep = a[1] ? ARR32(a[1]) : NULL; const int32_t *c = ARR32(a[2]);
+    const int8_t *vp = (const int8_t *)(OW(a[3]) + 2), *tp = a[4] ? (const int8_t *)(OW(a[4]) + 2) : NULL;
+    const uint8_t *ix = a[5] ? (const uint8_t *)(OW(a[5]) + 2) : NULL;
+    const int32_t *mv = ARR32(a[6]), *pr = ARR32(a[7]); int32_t *tex = a[8] ? ARR32(a[8]) : NULL;
+    int w = c[0], h = c[1], vSize = c[2], vstep = c[3], tstep = c[4], count = c[5], fl = c[6], first = c[14];
+    int useTex = (fl & 4) && tp && tex;
+    int vlen = ALEN(a[3]), tlen = a[4] ? ALEN(a[4]) : 0;
+    float m[16];
+    for (int cc = 0; cc < 4; cc++) for (int r = 0; r < 4; r++) {
+        float s = 0; for (int k = 0; k < 4; k++) s += b2f(pr[k * 4 + r]) * b2f(mv[cc * 4 + k]);
+        m[cc * 4 + r] = s;
+    }
+    static m3dv cache[256]; static uint32_t stamp[256], gen;
+    gen++;
+    for (int i = 0; i + 2 < count; i += 3) {
+        m3dv tv[3]; int32_t bits[3][6];
+        for (int k = 0; k < 3; k++) {
+            int id = ix ? ix[i + k] : first + i + k;
+            m3dv *o = &tv[k];
+            if (id < 256 && stamp[id] == gen) { *o = cache[id]; }
+            else {
+                int p = id * vstep, q = id * tstep;
+                if (p + 1 >= vlen) return;
+                float x = vp[p], y = vp[p + 1], z = vSize > 2 && p + 2 < vlen ? vp[p + 2] : 0;
+                o->p[0] = m[0] * x + m[4] * y + m[8] * z + m[12];
+                o->p[1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+                o->p[2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+                o->p[3] = m[3] * x + m[7] * y + m[11] * z + m[15];
+                if (useTex) { if (q + 1 >= tlen) return; o->p[4] = (tp[q] & 255) / 255.0f; o->p[5] = (tp[q + 1] & 255) / 255.0f; }
+                if (id < 256) { cache[id] = *o; stamp[id] = gen; }
+            }
+        }
+        float d[3]; for (int k = 0; k < 3; k++) d[k] = tv[k].p[2] + tv[k].p[3];
+        if (d[0] <= 0 && d[1] <= 0 && d[2] <= 0) continue;
+        m3dv out[4]; int n = 0;
+        if (d[0] > 0 && d[1] > 0 && d[2] > 0) { out[0] = tv[0]; out[1] = tv[1]; out[2] = tv[2]; n = 3; }
+        else for (int k = 0; k < 3; k++) {
+            int j = (k + 1) % 3;
+            if (d[k] > 0) out[n++] = tv[k];
+            if ((d[k] > 0) != (d[j] > 0)) { float t = d[k] / (d[k] - d[j]); for (int e = 0; e < 6; e++) out[n].p[e] = tv[k].p[e] + (tv[j].p[e] - tv[k].p[e]) * t; n++; }
+        }
+        for (int t = 0; t < n - 2; t++) {
+            const m3dv *A = &out[0], *B = t == 0 ? &out[1] : &out[2], *C = t == 0 ? &out[2] : &out[3];
+            int32_t ba[6], bb[6], bc[6];
+            for (int e = 0; e < 6; e++) { ba[e] = f2b(A->p[e]); bb[e] = f2b(B->p[e]); bc[e] = f2b(C->p[e]); }
+            m3d_tri(col, dep, w, h, ba, bb, bc, fl, tex, c[7], c[8], (uint32_t)c[9], c[10], c[11], c[12], c[13]);
+        }
+    }
+}
 struct { const char *key; native_fn fn; } m3g_natives[] = {
+    { "com/nokia/mid/m3d/M3D.mulm([F[F)V", m3d_mulm },
+    { "com/nokia/mid/m3d/M3D.drawtris([I[I[I[B[B[B[F[F[I)V", m3d_drawtris },
     { "com/nokia/mid/m3d/M3D.rast([I[III[F[F[FI[IIIIIIII)V", m3d_rast },
     { "javax/microedition/m3g/N3.clear([S[SIIIIIIII)V", n3_clear },
     { "javax/microedition/m3g/N3.bg([SIIIIIIIII[S[BIIIIIIII)V", n3_bg },
