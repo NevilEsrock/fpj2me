@@ -68,10 +68,24 @@ void thread_finish(JThread *t) {
 
 unsigned pf_wake_tid, pf_sl_n[16], pf_sl_ms[16];
 /* Pick the next runnable thread; idles (sleeping) when only timers are pending. */
+extern int gfx_fps_log; extern uint64_t gfx_last_present;
+/* diagnostics (fps log on): no frame for a long time (loading, or stuck) -> list what every thread is doing */
+static void sched_heartbeat(uint64_t now) {
+    static uint64_t last_hb; static const char *st[] = { "free", "run", "sleep", "wait", "monblock", "join" };
+    if (!gfx_fps_log || !gfx_last_present || now - gfx_last_present < 10000 || now - last_hb < 10000) return;
+    last_hb = now;
+    printf("[hb] no frame for %u s, heap free %u KB:\n", (unsigned)((now - gfx_last_present) / 1000), (unsigned)(heap_free_bytes() >> 10));
+    for (int i = 0; i < MAX_THREADS; i++) {
+        JThread *t = &jthreads[i]; if (t->state == TS_FREE) continue;
+        printf("[hb]  thread %d state %d%s %s.%s%s%s\n", t->tid, t->state, t == cur_thread ? " (current)" : "", t->cur && t->cur->cls ? t->cur->cls->name : "?", t->cur ? t->cur->name : "?", t->cur ? t->cur->desc : "", t->wake_ms ? " (timed)" : "");
+    }
+    fflush(stdout); (void)st;
+}
 JThread *sched_next(void) {
     int start = cur_thread ? (int)(cur_thread - jthreads) : 0;
     for (;;) {
         uint64_t now = plat_time_ms();
+        sched_heartbeat(now);
         int nondaemon = 0; uint64_t soonest = 0;
         for (int i = 0; i < MAX_THREADS; i++) {
             JThread *t = &jthreads[i];

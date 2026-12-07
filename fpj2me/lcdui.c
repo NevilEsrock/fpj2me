@@ -585,7 +585,7 @@ flip:
     plat_flip();
     if (gfx_fps_log) {
         static uint64_t t0; static int n;
-        uint64_t t = plat_time_ms(); n++;
+        uint64_t t = plat_time_ms(); n++; gfx_last_present = t;
         if (!t0) t0 = t;
         if (t - t0 >= 5000) { printf("[fpjvm] %d frames in %d ms = %d.%d fps, heap free %u KB", n, (int)(t - t0), (int)(n * 1000 / (t - t0)), (int)(n * 10000 / (t - t0) % 10), (unsigned)(heap_free_bytes() >> 10));
         { static unsigned l_i, l_g, l_n; unsigned ci = pf_idle_ms, cg = pf_gc_ms, cn = pf_n3_ms; printf("  | per window: idle %u ms, GC %u ms, N3.render %u ms", ci - l_i, cg - l_g, cn - l_n); l_i = ci; l_g = cg; l_n = cn; }
@@ -697,6 +697,7 @@ static void g_fsExists(slot_t *a) {
 
 
 /* ---- optional swap file: immutable Images (decoded PNGs) are moved out of the Java heap when it runs full ---- */
+uint64_t gfx_last_present;
 int swap_on = 0; char swap_path[96] = "fpjvm.swp"; uint32_t swap_cap = 4096u * 1024;
 static FILE *swf, *swr; static int sw_dirty; static uint32_t swf_end, swf_nev, swf_nrest, swf_restkb; static int swf_bad;
 static int32_t sw_prev1, sw_prev2;   /* Image.clock at the start of the last two frames: pictures used since then are the working set */
