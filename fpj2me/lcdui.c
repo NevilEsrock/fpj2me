@@ -515,6 +515,7 @@ done:
 }
 
 /* ---------------------------------------------------------------- screen */
+uint64_t gfx_last_present;
 int gfx_midlet_w = 240, gfx_midlet_h = 320, gfx_scale_mode = 1, gfx_fps_log = 0;
 uint64_t plat_time_ms(void);
 static void g_screenW(slot_t *a) { a[0] = gfx_midlet_w; }
@@ -697,7 +698,6 @@ static void g_fsExists(slot_t *a) {
 
 
 /* ---- optional swap file: immutable Images (decoded PNGs) are moved out of the Java heap when it runs full ---- */
-uint64_t gfx_last_present;
 int swap_on = 0; char swap_path[96] = "fpjvm.swp"; uint32_t swap_cap = 4096u * 1024;
 static FILE *swf, *swr; static int sw_dirty; static uint32_t swf_end, swf_nev, swf_nrest, swf_restkb; static int swf_bad;
 static int32_t sw_prev1, sw_prev2;   /* Image.clock at the start of the last two frames: pictures used since then are the working set */
