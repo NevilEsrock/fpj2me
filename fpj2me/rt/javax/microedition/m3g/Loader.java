@@ -25,13 +25,7 @@ public class Loader {
         return load(data, offset, "/");
     }
     static String baseOf(String n) { int i = n.lastIndexOf('/'); return i >= 0 ? n.substring(0, i + 1) : "/"; }
-    static byte[] readRes(String name) throws IOException {
-        InputStream in = Loader.class.getResourceAsStream(name);
-        if (in == null) return null;
-        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); byte[] b = new byte[4096]; int n;
-        while ((n = in.read(b)) > 0) bo.write(b, 0, n);
-        in.close(); return bo.toByteArray();
-    }
+    static byte[] readRes(String name) throws IOException { return Loader.class.fpResourceBytes(name); }
     static final byte[] SIG = { (byte) 0xAB, 'J', 'S', 'R', '1', '8', '4', (byte) 0xBB, 13, 10, 26, 10 };
     // little-endian reader over one object body
     static final class R {
