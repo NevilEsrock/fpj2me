@@ -593,7 +593,7 @@ flip:
         { extern int swap_on; extern unsigned swap_stats(unsigned *, unsigned *); if (swap_on) { unsigned r, rk, e = swap_stats(&r, &rk); printf("  | swap: %u evicted, %u restored (%u KB)", e, r, rk); } }
         printf("\n"); fflush(stdout);
 #ifdef JZ_PROF
-        { extern void jz_report(void); static int snaps; if (n <= 4 && t - t0 >= 12000 && snaps < 4) { snaps++; printf("[prof] --- snapshot after a slow window (loading?) ---\n"); jz_report(); fflush(stdout); } }
+        { extern void jz_report(void); static int snaps; static uint64_t last_snap; if (((n <= 4 && t - t0 >= 12000) || (t - t0 >= 4000 && n * 2000 < (t - t0) * 5)) && snaps < 6 && t - last_snap >= 15000) { snaps++; last_snap = t; printf("[prof] --- snapshot after a slow window (loading?) ---\n"); jz_report(); fflush(stdout); } }
 #endif
         t0 = t; n = 0; }
     }
