@@ -559,6 +559,8 @@ static int fpjvm_main(int argc, char **argv) {
 		else if (i + 1 < argc && nov < 16) {   /* -name value: any config key, for this run only */
 			const char *n = argv[i] + 1; if (*n == '-') n++;
 			if (!strcmp(n, "midlet_res")) n = "midlet_resolution";
+			else if (!strcmp(n, "mr")) n = "midlet_resolution";
+			else if (!strcmp(n, "dd")) n = "draw_direction";
 			else if (!strcmp(n, "lcd_res")) n = "lcd_resolution";
 			else if (!strcmp(n, "fps")) n = "fps_limit";
 			ov_k[nov] = n; ov_v[nov++] = argv[++i];
