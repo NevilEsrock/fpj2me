@@ -7,6 +7,12 @@ import javax.microedition.lcdui.M3GBridge;
 public class Loader {
     private Loader() {}
     public static Object3D[] load(String name) throws IOException {
+        try { return load1(name); }
+        catch (IOException e) { System.out.println("M3G load failed: " + name + " : " + e); throw e; }
+        catch (RuntimeException e) { System.out.println("M3G load failed: " + name + " : " + e); throw e; }
+        catch (Error e) { System.out.println("M3G load failed: " + name + " : " + e); throw e; }
+    }
+    private static Object3D[] load1(String name) throws IOException {
         if (name == null) throw new NullPointerException();
         byte[] d = readRes(name);
         if (d == null) throw new IOException("resource not found: " + name);
