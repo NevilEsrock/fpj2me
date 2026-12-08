@@ -982,7 +982,7 @@ void m3g_report(void) {
 /* ---------------- Nokia M3D (com.nokia.mid.m3d) triangle rasterizer: the Java version was ~97% of the run time of those games ----------------
  * Per triangle set-up in float, per pixel in integers (barycentrics 2^30, perspective-correct texture with one 32-bit divide). */
 #ifdef JZ_PROF
-unsigned m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr;
+unsigned m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr, m3d_st_rej;
 #define STAT(x) x
 #else
 #define STAT(x)
@@ -1079,6 +1079,49 @@ static void m3d_mulm(slot_t *a) {
 /* whole glDrawElements/glDrawArrays path: transform, near-plane clip, rasterize.
  * cfg: 0 w, 1 h, 2 vSize, 3 vstep, 4 tstep, 5 count, 6 flags(1 cull,2 cullBack,4 tex,8 depth), 7 tw, 8 th, 9 base, 10..13 viewport, 14 first (indices==NULL) */
 typedef struct { float p[6]; } m3dv;
+#define FABS(x) ((x) < 0 ? -(x) : (x))
+#ifndef M3D_REJECT
+#define M3D_REJECT 1
+#endif
+/* Whole-call rejection: the model-space box of the vertices a call uses is tested against the screen/near planes in clip space.
+   Conservative (3 px + rounding margin, and only when every vertex has w > 0), so a call is only dropped when none of its triangles could
+   touch a pixel; this never changes the picture, it just skips the per-vertex float work for blocks that are off screen or behind the camera. */
+static int m3d_offscreen(const float *m, const int8_t *vp, int vlen, int vstep, int vSize, const uint8_t *ix, int first, int count, int bw, int bh, int vx, int vy, int vw, int vh) {
+    int n = count / 3 * 3; if (n < 3 || vw <= 0 || vh <= 0) return 0;
+    int lo[3] = { 127, 127, 127 }, hi[3] = { -128, -128, -128 };
+    for (int k = 0; k < n; k++) {
+        int id = ix ? ix[k] : first + k, p = id * vstep;
+        if (id < 0 || p < 0 || p + 1 >= vlen) return 0;
+        int v[3] = { vp[p], vp[p + 1], vSize > 2 && p + 2 < vlen ? vp[p + 2] : 0 };
+        for (int e = 0; e < 3; e++) { if (v[e] < lo[e]) lo[e] = v[e]; if (v[e] > hi[e]) hi[e] = v[e]; }
+    }
+    float fl[3] = { (float)lo[0], (float)lo[1], (float)lo[2] }, fh[3] = { (float)hi[0], (float)hi[1], (float)hi[2] };
+    const float M = 3.0f;
+    float Lq = (-M - vx) / vw * 2.0f - 1.0f, Rq = (bw + M - vx) / vw * 2.0f - 1.0f, Bq = (-M - vy) / vh * 2.0f - 1.0f, Tq = (bh + M - vy) / vh * 2.0f - 1.0f;
+    /* rows of clip x, y, z, w as (a, b, c, d) */
+    #define ROW(r, e) m[(e) * 4 + (r)]
+    float pl[6][4];   /* 0 left, 1 right, 2 top, 3 bottom, 4 near (z+w), 5 w */
+    for (int e = 0; e < 4; e++) {
+        float X = ROW(0, e), Y = ROW(1, e), Z = ROW(2, e), W = ROW(3, e);
+        pl[0][e] = X - Lq * W; pl[1][e] = Rq * W - X; pl[2][e] = Tq * W - Y; pl[3][e] = Y - Bq * W; pl[4][e] = Z + W; pl[5][e] = W;
+    }
+    #undef ROW
+    float mx[6], mn5;
+    for (int q = 0; q < 6; q++) {
+        float *c = pl[q]; float top = c[3], mag = FABS(c[3]), bot = c[3];
+        for (int e = 0; e < 3; e++) {
+            float a = c[e], l = a * fl[e], h = a * fh[e];
+            top += l > h ? l : h; bot += l < h ? l : h;
+            mag += FABS(l) > FABS(h) ? FABS(l) : FABS(h);
+        }
+        mx[q] = top - mag * 1e-4f - 1e-3f;   /* shrink the maximum by the rounding margin: reject only when it is still negative */
+        if (q == 5) mn5 = bot - mag * 1e-4f;
+    }
+    if (mx[4] < 0) return 1;                  /* every vertex behind the near plane: the original drops these too */
+    if (mn5 <= 1e-3f) return 0;               /* some vertex may have w <= 0: leave to the exact path */
+    return mx[0] < 0 || mx[1] < 0 || mx[2] < 0 || mx[3] < 0;
+}
+
 static void m3d_drawtris_impl(slot_t *a) {
     if (!a[0] || !a[2] || !a[3] || !a[6] || !a[7]) return;
     int32_t *col = ARR32(a[0]), *dep = a[1] ? ARR32(a[1]) : NULL; const int32_t *c = ARR32(a[2]);
@@ -1096,6 +1139,7 @@ static void m3d_drawtris_impl(slot_t *a) {
         float s = 0; for (int k = 0; k < 4; k++) s += b2f(pr[k * 4 + r]) * b2f(mv[cc * 4 + k]);
         m[cc * 4 + r] = s;
     }
+    if (M3D_REJECT && m3d_offscreen(m, vp, vlen, vstep, vSize, ix, first, count, w, h, c[10], c[11], c[12], c[13])) { STAT(m3d_st_rej++;) return; }
     static m3dv cache[256]; static uint32_t stamp[256], gen;
     gen++;
     for (int i = 0; i + 2 < count; i += 3) {
