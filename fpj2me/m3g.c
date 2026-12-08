@@ -1021,40 +1021,21 @@ static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0,
     }
     int opaque = (base & 0xffffff) == 0xffffff;
     uint32_t br = base >> 16 & 255, bg = base >> 8 & 255, bb = base & 255;
-    /* every interpolated value is linear in (w0,w1): v = w0*(V0-V2) + w1*(V1-V2) + one*V2, so it is stepped by integer adds (identical to the
-       three-multiply form, modulo 2^64) instead of multiplied at every pixel */
-    int64_t zk0 = (int64_t)Z[0] - Z[2], zk1 = (int64_t)Z[1] - Z[2];
-    int64_t zx = dA0 * zk0 + dA1 * zk1, zy = dB0 * zk0 + dB1 * zk1, zr = c0 * zk0 + c1 * zk1 + one * Z[2];
-    int64_t ik0 = 0, ik1 = 0, ix = 0, iy = 0, ir = 0, uk0 = 0, uk1 = 0, ux = 0, uy = 0, ur = 0, vk0 = 0, vk1 = 0, vx_ = 0, vy_ = 0, vr = 0;
-    if (useTex) {
-        ik0 = (int64_t)IW[0] - IW[2]; ik1 = (int64_t)IW[1] - IW[2]; ix = dA0 * ik0 + dA1 * ik1; iy = dB0 * ik0 + dB1 * ik1; ir = c0 * ik0 + c1 * ik1 + one * IW[2];
-        uk0 = (int64_t)U[0] - U[2]; uk1 = (int64_t)U[1] - U[2]; ux = dA0 * uk0 + dA1 * uk1; uy = dB0 * uk0 + dB1 * uk1; ur = c0 * uk0 + c1 * uk1 + one * U[2];
-        vk0 = (int64_t)V[0] - V[2]; vk1 = (int64_t)V[1] - V[2]; vx_ = dA0 * vk0 + dA1 * vk1; vy_ = dB0 * vk0 + dB1 * vk1; vr = c0 * vk0 + c1 * vk1 + one * V[2];
-    }
-    int64_t dA2 = dA0 + dA1;
-    for (int y = miny; y < maxy; y++, c0 += dB0, c1 += dB1, zr += zy, ir += iy, ur += uy, vr += vy_) {
-        int64_t w0 = c0, w1 = c1, w2 = one - w0 - w1, zs = zr, is = ir, us = ur, vs = vr; int32_t *row = col + y * w; int32_t *drow = dep ? dep + y * w : NULL;
-        int seen = 0;
-        for (int x = minx; x < maxx; x++, w0 += dA0, w1 += dA1, w2 -= dA2, zs += zx, is += ix, us += ux, vs += vx_) {
-            if ((w0 | w1 | w2) < 0) { if (seen) break; continue; }
-            seen = 1;
-            int32_t z = (int32_t)(zs >> 30);
+    for (int y = miny; y < maxy; y++, c0 += dB0, c1 += dB1) {
+        int64_t w0 = c0, w1 = c1; int32_t *row = col + y * w; int32_t *drow = dep ? dep + y * w : NULL;
+        for (int x = minx; x < maxx; x++, w0 += dA0, w1 += dA1) {
+            int64_t w2 = one - w0 - w1;
+            if ((w0 | w1 | w2) < 0) continue;
+            int32_t z = (int32_t)((w0 * Z[0] + w1 * Z[1] + w2 * Z[2]) >> 30);
             if (dtest && z >= drow[x]) continue;
             uint32_t px = base;
             if (useTex) {
-                int32_t ww = (int32_t)(is >> 38);   /* 2^16 scale */
+                int32_t ww = (int32_t)((w0 * IW[0] + w1 * IW[1] + w2 * IW[2]) >> 38);   /* 2^16 scale */
                 if (ww <= 0) continue;
-                int32_t nu = (int32_t)(us >> 38), nv = (int32_t)(vs >> 38);
+                int32_t nu = (int32_t)((w0 * U[0] + w1 * U[1] + w2 * U[2]) >> 38), nv = (int32_t)((w0 * V[0] + w1 * V[1] + w2 * V[2]) >> 38);
                 int tx, ty;
-                if (tw <= 128 && th <= 128 && nu >= 0 && nv >= 0 && nu < (1 << 22) && nv < (1 << 22)) {
-                    /* one divide for both: r = floor((2^32-1)/ww), q = A*r>>32 (never above the true quotient), fixed up by the remainder */
-                    uint32_t r = 0xffffffffu / (uint32_t)ww, A = (uint32_t)(nu * tw), B = (uint32_t)(nv * th);
-                    uint32_t qa = (uint32_t)(((uint64_t)A * r) >> 32), qb = (uint32_t)(((uint64_t)B * r) >> 32);
-                    uint32_t ra = A - qa * (uint32_t)ww, rb = B - qb * (uint32_t)ww;
-                    while (ra >= (uint32_t)ww) { qa++; ra -= (uint32_t)ww; }
-                    while (rb >= (uint32_t)ww) { qb++; rb -= (uint32_t)ww; }
-                    tx = (int)qa; ty = (int)qb;
-                } else { tx = (int)((int64_t)nu * tw / ww); ty = (int)((int64_t)nv * th / ww); }
+                if (tw <= 128 && th <= 128 && nu >= 0 && nv >= 0 && nu < (1 << 22) && nv < (1 << 22)) { tx = (nu * tw) / ww; ty = (nv * th) / ww; }
+                else { tx = (int)((int64_t)nu * tw / ww); ty = (int)((int64_t)nv * th / ww); }
                 if (tx < 0) tx = 0; else if (tx >= tw) tx = tw - 1;
                 if (ty < 0) ty = 0; else if (ty >= th) ty = th - 1;
                 uint32_t t = (uint32_t)tex[ty * tw + tx];
