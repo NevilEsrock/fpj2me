@@ -65,8 +65,10 @@ public class M3D {
     private final float[] tmp = new float[16];
     private static native void mulm(float[] m, float[] t);
     private void mul(float[] t) { mulm(cur(), t); }
-    public void translatexi(int x, int y, int z) { float[] t = tmp; ident(t); t[12] = x / 65536f; t[13] = y / 65536f; t[14] = z / 65536f; mul(t); }
-    public void scalexi(int x, int y, int z) { float[] t = tmp; ident(t); t[0] = x / 65536f; t[5] = y / 65536f; t[10] = z / 65536f; mul(t); }
+    private static native void transl(float[] m, float x, float y, float z);
+    private static native void scal(float[] m, float x, float y, float z);
+    public void translatexi(int x, int y, int z) { transl(cur(), x / 65536f, y / 65536f, z / 65536f); }
+    public void scalexi(int x, int y, int z) { scal(cur(), x / 65536f, y / 65536f, z / 65536f); }
     public void rotatexi(int angle, int x, int y, int z) {
         float a = angle / 65536f * 0.017453292f, ax = x / 65536f, ay = y / 65536f, az = z / 65536f;
         float len = (float) Math.sqrt(ax * ax + ay * ay + az * az); if (len == 0) return;

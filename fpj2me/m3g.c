@@ -1102,15 +1102,47 @@ static void m3d_rast(slot_t *a) {
     if (!a[0] || !a[4] || !a[5] || !a[6]) return;
     m3d_tri(ARR32(a[0]), a[1] ? ARR32(a[1]) : NULL, a[2], a[3], ARR32(a[4]), ARR32(a[5]), ARR32(a[6]), a[7], a[8] ? ARR32(a[8]) : NULL, a[9], a[10], (uint32_t)a[11], a[12], a[13], a[14], a[15]);
 }
+/* dot product of a matrix row-column pair where zero and one terms of the second operand are skipped:
+   x*0 adds nothing and x*1 is exactly x, so the result is the same as the full sum (apart from the sign of an exact zero) */
+static inline float mdot4(const int32_t *m, int rr, const int32_t *t, int c) {
+    float s = 0; int first = 1;
+    for (int k = 0; k < 4; k++) {
+        int32_t tb = t[c * 4 + k]; if ((tb << 1) == 0) continue;
+        float a = b2f(m[k * 4 + rr]), p = tb == 0x3f800000 ? a : a * b2f(tb);
+        if (first) { s = p; first = 0; } else s += p;
+    }
+    return s;
+}
 /* m = m * t (column-major) */
 static void m3d_mulm(slot_t *a) {
     if (!a[0] || !a[1]) return;
     int32_t *m = ARR32(a[0]), *t = ARR32(a[1]); float r[16];
-    for (int c = 0; c < 4; c++) for (int rr = 0; rr < 4; rr++) {
-        float s = 0; for (int k = 0; k < 4; k++) s += b2f(m[k * 4 + rr]) * b2f(t[c * 4 + k]);
-        r[c * 4 + rr] = s;
-    }
+    for (int c = 0; c < 4; c++) for (int rr = 0; rr < 4; rr++) r[c * 4 + rr] = mdot4(m, rr, t, c);
     for (int i = 0; i < 16; i++) m[i] = f2b(r[i]);
+}
+/* m = m * translate(x,y,z): only column 3 changes (same arithmetic as the full product with the translation matrix) */
+static void m3d_transl(slot_t *a) {
+    if (!a[0]) return;
+    int32_t *m = ARR32(a[0]); float x = b2f(a[1]), y = b2f(a[2]), z = b2f(a[3]), r[4];
+    for (int rr = 0; rr < 4; rr++) {
+        float s = 0; int first = 1; const float t[3] = { x, y, z };
+        for (int k = 0; k < 3; k++) {
+            uint32_t tb = f2b(t[k]); if ((tb << 1) == 0) continue;
+            float p = tb == 0x3f800000 ? b2f(m[k * 4 + rr]) : b2f(m[k * 4 + rr]) * t[k];
+            if (first) { s = p; first = 0; } else s += p;
+        }
+        float mm = b2f(m[12 + rr]); r[rr] = first ? mm : s + mm;
+    }
+    for (int rr = 0; rr < 4; rr++) m[12 + rr] = f2b(r[rr]);
+}
+/* m = m * scale(x,y,z): columns 0..2 are multiplied */
+static void m3d_scal(slot_t *a) {
+    if (!a[0]) return;
+    int32_t *m = ARR32(a[0]); const float t[3] = { b2f(a[1]), b2f(a[2]), b2f(a[3]) };
+    for (int c = 0; c < 3; c++) for (int rr = 0; rr < 4; rr++) {
+        uint32_t tb = f2b(t[c]), mb = (uint32_t)m[c * 4 + rr];
+        m[c * 4 + rr] = (int32_t)((tb << 1) == 0 ? 0 : tb == 0x3f800000 ? mb : f2b(b2f(mb) * t[c]));
+    }
 }
 /* whole glDrawElements/glDrawArrays path: transform, near-plane clip, rasterize.
  * cfg: 0 w, 1 h, 2 vSize, 3 vstep, 4 tstep, 5 count, 6 flags(1 cull,2 cullBack,4 tex,8 depth), 7 tw, 8 th, 9 base, 10..13 viewport, 14 first (indices==NULL) */
@@ -1172,7 +1204,11 @@ static void m3d_drawtris_impl(slot_t *a) {
     if (useTex) { int big = 0; for (int q = 0; q < tlen; q++) { int v = tp[q]; if (v > 1 || v < -1) { big = 1; break; } } if (!big) tscale = 1.0f; }
     float m[16];
     for (int cc = 0; cc < 4; cc++) for (int r = 0; r < 4; r++) {
-        float s = 0; for (int k = 0; k < 4; k++) s += b2f(pr[k * 4 + r]) * b2f(mv[cc * 4 + k]);
+        float s = 0; int first = 1;
+        for (int k = 0; k < 4; k++) {
+            int32_t pb = pr[k * 4 + r], vb = mv[cc * 4 + k]; if ((pb << 1) == 0 || (vb << 1) == 0) continue;   /* a zero factor adds nothing */
+            float p = b2f(pb) * b2f(vb); if (first) { s = p; first = 0; } else s += p;
+        }
         m[cc * 4 + r] = s;
     }
     if (M3D_REJECT && m3d_offscreen(m, vp, vlen, vstep, vSize, ix, first, count, w, h, c[10], c[11], c[12], c[13])) { STAT(m3d_st_rej++;) return; }
@@ -1287,6 +1323,8 @@ struct { const char *key; native_fn fn; } m3g_natives[] = {
     { "javax/microedition/m3g/Image2D.cv([S[B[BIIIIII)V", i2d_cv },
     { "com/nokia/mid/ui/DirectUtils$DG.dpx([B[B[IIIIIIII)V", m3d_dpx },
     { "com/nokia/mid/m3d/M3D.mulm([F[F)V", m3d_mulm },
+    { "com/nokia/mid/m3d/M3D.transl([FFFF)V", m3d_transl },
+    { "com/nokia/mid/m3d/M3D.scal([FFFF)V", m3d_scal },
     { "com/nokia/mid/m3d/M3D.drawtris([I[I[I[B[B[B[F[F[I)V", m3d_drawtris },
     { "com/nokia/mid/m3d/M3D.rast([I[III[F[F[FI[IIIIIIII)V", m3d_rast },
     { "javax/microedition/m3g/N3.clear([S[SIIIIIIII)V", n3_clear },
