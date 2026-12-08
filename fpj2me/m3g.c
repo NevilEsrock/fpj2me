@@ -1035,16 +1035,6 @@ static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0,
     for (int y = miny; y < maxy; y++, c0 += dB0, c1 += dB1, zr += zy, ir += iy, ur += uy, vr += vy_) {
         int64_t w0 = c0, w1 = c1, w2 = one - w0 - w1, zs = zr, is = ir, us = ur, vs = vr; int32_t *row = col + y * w; int32_t *drow = dep ? dep + y * w : NULL;
         int seen = 0;
-        if (!useTex) {   /* flat colour: only the edge test (and depth if testing) is stepped */
-            uint32_t fpx = base | 0xff000000u;
-            for (int x = minx; x < maxx; x++, w0 += dA0, w1 += dA1, w2 -= dA2) {
-                if ((w0 | w1 | w2) < 0) { if (seen) break; continue; }
-                seen = 1;
-                if (dtest) { int32_t z = (int32_t)(((w0 * Z[0] + w1 * Z[1] + w2 * Z[2])) >> 30); if (z >= drow[x]) continue; drow[x] = z; }
-                row[x] = (int32_t)fpx;
-            }
-            continue;
-        }
         for (int x = minx; x < maxx; x++, w0 += dA0, w1 += dA1, w2 -= dA2, zs += zx, is += ix, us += ux, vs += vx_) {
             if ((w0 | w1 | w2) < 0) { if (seen) break; continue; }
             seen = 1;
