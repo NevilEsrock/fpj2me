@@ -464,6 +464,41 @@ static void draw_span(int y, int xs, int xe, int z, int dzdx, int r, int dr, int
 #ifdef M3G_STATS
 static int g_dummy_cc;
 #endif
+
+/* ---- exact fast replacements for the per-triangle 64-bit divisions (bit-identical to C's truncating '/') ---- */
+static inline uint64_t mulhi62(uint64_t n, uint64_t R) {          /* (n*R) >> 62, 128-bit product built from 32-bit parts */
+    uint32_t nl = (uint32_t)n, nh = (uint32_t)(n >> 32), rl = (uint32_t)R, rh = (uint32_t)(R >> 32);
+    uint64_t ll = (uint64_t)nl * rl, lh = (uint64_t)nl * rh, hl = (uint64_t)nh * rl, hh = (uint64_t)nh * rh;
+    uint64_t mid = (ll >> 32) + (uint32_t)lh + (uint32_t)hl;
+    uint64_t hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32), lo = (mid << 32) | (uint32_t)ll;
+    return (hi << 2) | (lo >> 62);
+}
+/* N / A where R = (1<<62)/|A| was computed once for the triangle */
+static inline int64_t gdiv(int64_t N, int64_t A, uint64_t R) {
+    uint64_t n = N < 0 ? (uint64_t)-N : (uint64_t)N, d = A < 0 ? (uint64_t)-A : (uint64_t)A;
+    if (n >= ((uint64_t)1 << 52)) return N / A;
+    uint64_t q = mulhi62(n, R), rem = n - q * d;
+    while (rem >= d) { q++; rem -= d; }
+    return ((N < 0) != (A < 0)) ? -(int64_t)q : (int64_t)q;
+}
+/* (x << 16) / d for a positive 32-bit divisor, by 32-bit divisions */
+static inline int64_t sdiv16(int64_t x, int d) {
+    uint64_t n = (uint64_t)(x < 0 ? -x : x) << 16;
+    if (d >= 65536 || (n >> 32) >= 0xffffffffu) return (x << 16) / d;
+    uint32_t nh = (uint32_t)(n >> 32), nl = (uint32_t)n, ud = (uint32_t)d;
+    uint32_t qh = nh / ud, r = nh % ud;
+    uint32_t t = (r << 16) | (nl >> 16); uint32_t q1 = t / ud; r = t % ud;
+    t = (r << 16) | (nl & 0xffff); uint32_t q2 = t / ud;
+    uint64_t q = ((uint64_t)qh << 32) + ((uint64_t)q1 << 16) + q2;
+    return x < 0 ? -(int64_t)q : (int64_t)q;
+}
+/* (wmin << 22) / w for 0 < wmin <= w < 2^30 (quotient <= 2^22): restoring long division */
+static inline int64_t qdiv22(int32_t wmin, int32_t w) {
+    uint32_t r = (uint32_t)wmin, d = (uint32_t)w, q = 0;
+    if (r >= d) { q = 1; r -= d; }
+    for (int i = 0; i < 22; i++) { r <<= 1; q <<= 1; if (r >= d) { r -= d; q |= 1; } }
+    return q;
+}
 static void raster_body(const PV *p0, const PV *p1, const PV *p2);
 static void raster_impl(const PV *p0, const PV *p1, const PV *p2) {
     const int ps = C_persp;
@@ -500,7 +535,7 @@ static void raster_body(const PV *p0, const PV *p1, const PV *p2) {
         if (C_persp) {
             /* q = wmin/w * 2^22 per triangle; U = u*q, V = v*q */
             int32_t wmin = p0->w8; if (p1->w8 < wmin) wmin = p1->w8; if (p2->w8 < wmin) wmin = p2->w8;
-            int64_t q0 = ((int64_t)wmin << 22) / p0->w8, q1 = ((int64_t)wmin << 22) / p1->w8, q2 = ((int64_t)wmin << 22) / p2->w8;
+            int64_t q0 = qdiv22(wmin, p0->w8), q1 = qdiv22(wmin, p1->w8), q2 = qdiv22(wmin, p2->w8);
             if (q0 < 1) q0 = 1; if (q1 < 1) q1 = 1; if (q2 < 1) q2 = 1;
             int64_t U0 = p0->u * q0, U1 = p1->u * q1, U2 = p2->u * q2, V0 = p0->v * q0, V1 = p1->v * q1, V2 = p2->v * q2;
             int64_t mx = 0; int64_t arr[6] = { U0, U1, U2, V0, V1, V2 };
@@ -535,11 +570,12 @@ static void raster_body(const PV *p0, const PV *p1, const PV *p2) {
     const int needz = C_ztest || C_zwrite;
     const int needrgb = !(C_fast == 1 || C_fast == 2 || C_fast == 4);
     const int needa = !C_fast && !(C_blend == 68 && C_athr == 0);   /* fast modes never read alpha */
+    const uint64_t Rcp = ((uint64_t)1 << 62) / (uint64_t)(A < 0 ? -A : A);
     for (int k = 0; k < na; k++) {
         if ((k == 0 && !needz) || (k >= 1 && k <= 3 && !needrgb) || (k == 4 && !needa)) { g[k].v0 = 0; g[k].dx = 0; g[k].dy = 0; continue; }
         int64_t d1 = a1[k] - a0[k], d2 = a2[k] - a0[k];
         int64_t nx = d1 * (y2 - y0) - d2 * (y1 - y0), ny = d2 * (x1 - x0) - d1 * (x2 - x0);
-        g[k].v0 = a0[k]; g[k].dx = (nx * 16) / A; g[k].dy = (ny * 16) / A;
+        g[k].v0 = a0[k]; g[k].dx = gdiv(nx * 16, A, Rcp); g[k].dy = gdiv(ny * 16, A, Rcp);
     }
     /* thin triangles (< ~3 px high measured across): the plane equation can overshoot at the span ends, so
        clamp every attribute to the range of its three vertex values (the true triangle never leaves that range) */
@@ -561,9 +597,9 @@ static void raster_body(const PV *p0, const PV *p1, const PV *p2) {
     /* edges: long (t0->t2), short upper (t0->t1), short lower (t1->t2) */
     int64_t slL = 0, slA = 0, slB = 0;
     int xt0 = t[0]->sx, xt1 = t[1]->sx, xt2 = t[2]->sx;
-    if (ymax > ymin) slL = ((int64_t)(xt2 - xt0) << 16) / (ymax - ymin);
-    if (ymid > ymin) slA = ((int64_t)(xt1 - xt0) << 16) / (ymid - ymin);
-    if (ymax > ymid) slB = ((int64_t)(xt2 - xt1) << 16) / (ymax - ymid);
+    if (ymax > ymin) slL = sdiv16(xt2 - xt0, ymax - ymin);
+    if (ymid > ymin) slA = sdiv16(xt1 - xt0, ymid - ymin);
+    if (ymax > ymid) slB = sdiv16(xt2 - xt1, ymax - ymid);
 #ifdef M3G_BENCH
     unsigned pf_t0 = NOW();
 #endif
