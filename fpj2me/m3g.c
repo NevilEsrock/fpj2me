@@ -1079,7 +1079,7 @@ static void m3d_mulm(slot_t *a) {
 /* whole glDrawElements/glDrawArrays path: transform, near-plane clip, rasterize.
  * cfg: 0 w, 1 h, 2 vSize, 3 vstep, 4 tstep, 5 count, 6 flags(1 cull,2 cullBack,4 tex,8 depth), 7 tw, 8 th, 9 base, 10..13 viewport, 14 first (indices==NULL) */
 typedef struct { float p[6]; } m3dv;
-static void m3d_drawtris(slot_t *a) {
+static void m3d_drawtris_impl(slot_t *a) {
     if (!a[0] || !a[2] || !a[3] || !a[6] || !a[7]) return;
     int32_t *col = ARR32(a[0]), *dep = a[1] ? ARR32(a[1]) : NULL; const int32_t *c = ARR32(a[2]);
     const int8_t *vp = (const int8_t *)(OW(a[3]) + 2), *tp = a[4] ? (const int8_t *)(OW(a[4]) + 2) : NULL;
@@ -1135,6 +1135,21 @@ static void m3d_drawtris(slot_t *a) {
 }
 
 /* Nokia DirectGraphics.drawPixels(byte[]...) conversion to ARGB with flip/rotate (Java version: ~5000 bytecodes per call) */
+
+#ifdef JZ_PROF
+/* per-call timing by bounding-box pixel class, to separate per-call/triangle setup cost from per-pixel cost (fit offline) */
+unsigned m3d_bk[8][6];   /* calls, ms, tris, bbox px, inside px, drawn px */
+extern uint64_t plat_time_ms(void);
+static void m3d_drawtris(slot_t *a) {
+    unsigned t0 = m3d_st_tri, b0 = m3d_st_bbox, i0 = m3d_st_in, w0 = m3d_st_wr; uint64_t T = plat_time_ms();
+    m3d_drawtris_impl(a);
+    unsigned ms = (unsigned)(plat_time_ms() - T), bb = m3d_st_bbox - b0;
+    int k = bb == 0 ? 0 : bb < 300 ? 1 : bb < 1000 ? 2 : bb < 2500 ? 3 : bb < 5000 ? 4 : bb < 10000 ? 5 : 6;
+    m3d_bk[k][0]++; m3d_bk[k][1] += ms; m3d_bk[k][2] += m3d_st_tri - t0; m3d_bk[k][3] += bb; m3d_bk[k][4] += m3d_st_in - i0; m3d_bk[k][5] += m3d_st_wr - w0;
+}
+#else
+#define m3d_drawtris m3d_drawtris_impl
+#endif
 static void i2d_cv(slot_t *a) {
     if (!a[0] || !a[2]) return;
     uint16_t *pix = (uint16_t *)ARR16(a[0]); uint8_t *al = a[1] ? ARR8(a[1]) : NULL; const uint8_t *d = ARR8(a[2]);
