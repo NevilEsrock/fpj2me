@@ -981,6 +981,12 @@ void m3g_report(void) {
 
 /* ---------------- Nokia M3D (com.nokia.mid.m3d) triangle rasterizer: the Java version was ~97% of the run time of those games ----------------
  * Per triangle set-up in float, per pixel in integers (barycentrics 2^30, perspective-correct texture with one 32-bit divide). */
+#ifdef JZ_PROF
+unsigned m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr;
+#define STAT(x) x
+#else
+#define STAT(x)
+#endif
 static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0, const int32_t *v1, const int32_t *v2, int fl, int32_t *tex, int tw, int th, uint32_t base, int vx, int vy, int vw, int vh) {
     int cull = fl & 1, cullBack = fl & 2, useTex = (fl & 4) && tex, dtest = (fl & 8) && dep;
     const int32_t *v[3] = { v0, v1, v2 };
@@ -1000,6 +1006,7 @@ static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0,
     int minx = fminx < 0 ? 0 : (int)fminx, maxx = fmaxx > w ? w : (int)fmaxx + 1, miny = fminy < 0 ? 0 : (int)fminy, maxy = fmaxy > h ? h : (int)fmaxy + 1;
     if (maxx > w) maxx = w; if (maxy > h) maxy = h;
     if (minx >= maxx || miny >= maxy) return;
+    STAT(m3d_st_tri++; m3d_st_bbox += (unsigned)((maxx - minx) * (maxy - miny)); if (useTex) m3d_st_tex++;)
     /* w0 = A0*px + B0*py + C0 (and w1), from the edge functions */
     float inv = 1.0f / area;
     float A0, B0, C0, A1, B1, C1;
@@ -1026,6 +1033,7 @@ static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0,
         for (int x = minx; x < maxx; x++, w0 += dA0, w1 += dA1) {
             int64_t w2 = one - w0 - w1;
             if ((w0 | w1 | w2) < 0) continue;
+            STAT(m3d_st_in++;)
             int32_t z = (int32_t)((w0 * Z[0] + w1 * Z[1] + w2 * Z[2]) >> 30);
             if (dtest && z >= drow[x]) continue;
             uint32_t px = base;
@@ -1048,6 +1056,7 @@ static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0,
                 }
             }
             if (dtest) drow[x] = z;
+            STAT(m3d_st_wr++;)
             row[x] = (int32_t)(px | 0xff000000u);
         }
     }

@@ -401,6 +401,7 @@ void jz_report(void) {
     { extern struct pn_ent { Method *m; unsigned ms, n; } pn_tab[512];
       for (int r = 0; r < 18; r++) { int b = -1; for (int k = 0; k < 512; k++) if (pn_tab[k].m && (b < 0 || pn_tab[k].ms > pn_tab[b].ms)) b = k;
         if (b < 0) break; printf("[natprof] %7u ms %8u calls  %s.%s%s\n", pn_tab[b].ms, pn_tab[b].n, pn_tab[b].m->cls ? pn_tab[b].m->cls->name : "?", pn_tab[b].m->name, pn_tab[b].m->desc); pn_tab[b].ms = 0; pn_tab[b].m = (Method*)0 + 0; pn_tab[b].n = 0; } }
+    { extern unsigned m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr; printf("[m3d] %u tris (%u textured), bbox pixels %u, inside %u, drawn %u\n", m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr); }
 #endif
     printf("[jazelle] %u hardware runs, %u null exits, %u array-bounds exits\n", st_runs, st_exc0, st_exc4);
 #define CLS(o) ((Class *)R2P(OW(o)[0]))
