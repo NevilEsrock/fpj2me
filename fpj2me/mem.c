@@ -169,7 +169,15 @@ ref_t heap_alloc(Class *cls, uint32_t arrlen) {
         heap_gc();
         a = try_alloc(bytes);
         for (int k = 1; !a && heap_evict_hook && k <= 4; k++) { if (!heap_evict_hook(bytes << k)) break; heap_gc(); a = try_alloc(bytes); }
-        if (!a) { if (gc_verbose) { fprintf(stderr, "[OOM allocating %u bytes of %s]\n", bytes, cls->name); heap_stats(); } return 0; }
+        if (!a) {
+            static int oom_n;
+            if (gc_verbose || oom_n++ < 2) {   /* always report the first failures: which size, how much is free, who holds the heap */
+                uint32_t big = 0; for (uint32_t l = fl_head; l; l = ((FB *)R2P(l))->next) if (((FB *)R2P(l))->size > big) big = ((FB *)R2P(l))->size;
+                fprintf(stderr, "[OOM allocating %u bytes of %s: free %u, largest free block %u]\n", bytes, cls->name, (unsigned)free_bytes, big);
+                heap_stats();
+            }
+            return 0;
+        }
     }
     memset(R2P(a), 0, bytes);
     OW(a)[0] = P2R(cls);
