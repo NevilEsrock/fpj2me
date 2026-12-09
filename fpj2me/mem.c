@@ -160,6 +160,37 @@ void heap_each(void (*fn)(ref_t, void *), void *u) {
     for (uint32_t g = 0; g < ngran; g++) if (BIT_GET(bm_start, g)) fn(heap_lo + g * 8, u);
 }
 
+/* debug: where the free space and the big live objects sit (offsets in KB from the heap start) */
+static void heap_layout(void) {
+    uint32_t nb[5] = {0}, by[5] = {0};   /* free blocks by size: <4K, <16K, <64K, <256K, >=256K */
+    uint32_t top[6][2] = {{0}}; int nt = 0;
+    for (uint32_t l = fl_head; l; l = ((FB *)R2P(l))->next) {
+        uint32_t sz = ((FB *)R2P(l))->size; int c = sz < 4096 ? 0 : sz < 16384 ? 1 : sz < 65536 ? 2 : sz < 262144 ? 3 : 4;
+        nb[c]++; by[c] += sz;
+        int i = nt < 6 ? nt++ : 5; if (i == 5 && nt == 6 && top[5][1] >= sz) continue;
+        top[i][0] = l - heap_lo; top[i][1] = sz;
+        for (int j = i; j > 0 && top[j][1] > top[j - 1][1]; j--) { uint32_t t0 = top[j][0], t1 = top[j][1]; top[j][0] = top[j - 1][0]; top[j][1] = top[j - 1][1]; top[j - 1][0] = t0; top[j - 1][1] = t1; }
+    }
+    fprintf(stderr, "  free blocks: <4K %u (%u KB), <16K %u (%u KB), <64K %u (%u KB), <256K %u (%u KB), >=256K %u (%u KB); in bins: other\n",
+            nb[0], by[0] >> 10, nb[1], by[1] >> 10, nb[2], by[2] >> 10, nb[3], by[3] >> 10, nb[4], by[4] >> 10);
+    for (int i = 0; i < nt; i++) fprintf(stderr, "  big free block at %u KB: %u KB\n", top[i][0] >> 10, top[i][1] >> 10);
+    /* live objects >= 16 KB and a coarse occupancy strip (one char per 128 KB: live fraction 0-9) */
+    for (uint32_t g = 0; g < ngran; g++) if (BIT_GET(bm_start, g)) {
+        const uint32_t *o = OW(heap_lo + g * 8); const Class *c = (const Class *)R2P(o[0]);
+        uint32_t b = obj_bytes(c, c->is_array ? o[1] : 0);
+        if (b >= 16384) fprintf(stderr, "  live %u KB at %u KB: %s\n", b >> 10, (g * 8) >> 10, c->name);
+    }
+    uint32_t nstrip = (uint32_t)((heap_hi - heap_lo) >> 17) + 1; char strip[80]; if (nstrip > 79) nstrip = 79;
+    for (uint32_t i = 0; i < nstrip; i++) strip[i] = '0';
+    uint32_t live[80] = {0};
+    for (uint32_t g = 0; g < ngran; g++) if (BIT_GET(bm_start, g)) {
+        const uint32_t *o = OW(heap_lo + g * 8); const Class *c = (const Class *)R2P(o[0]);
+        uint32_t k = (g * 8) >> 17; if (k < nstrip) live[k] += obj_bytes(c, c->is_array ? o[1] : 0);
+    }
+    for (uint32_t i = 0; i < nstrip; i++) { uint32_t d = live[i] * 10 / 131072; strip[i] = (char)('0' + (d > 9 ? 9 : d)); }
+    strip[nstrip] = 0; fprintf(stderr, "  occupancy per 128 KB: %s\n", strip);
+}
+
 ref_t heap_alloc(Class *cls, uint32_t arrlen) {
     uint64_t want = cls->is_array ? 8 + (uint64_t)arrlen * cls->elemsize : (uint64_t)cls->inst_words * 4;
     if (want > heap_hi - heap_lo) return 0;
@@ -175,6 +206,7 @@ ref_t heap_alloc(Class *cls, uint32_t arrlen) {
                 uint32_t big = 0; for (uint32_t l = fl_head; l; l = ((FB *)R2P(l))->next) if (((FB *)R2P(l))->size > big) big = ((FB *)R2P(l))->size;
                 fprintf(stderr, "[OOM allocating %u bytes of %s: free %u, largest free block %u]\n", bytes, cls->name, (unsigned)free_bytes, big);
                 heap_stats();
+                heap_layout();
             }
             return 0;
         }
