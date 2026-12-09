@@ -401,6 +401,7 @@ void jz_report(void) {
     { extern struct pn_ent { Method *m; unsigned ms, n; } pn_tab[512];
       for (int r = 0; r < 18; r++) { int b = -1; for (int k = 0; k < 512; k++) if (pn_tab[k].m && (b < 0 || pn_tab[k].ms > pn_tab[b].ms)) b = k;
         if (b < 0) break; printf("[natprof] %7u ms %8u calls  %s.%s%s\n", pn_tab[b].ms, pn_tab[b].n, pn_tab[b].m->cls ? pn_tab[b].m->cls->name : "?", pn_tab[b].m->name, pn_tab[b].m->desc); pn_tab[b].ms = 0; pn_tab[b].m = (Method*)0 + 0; pn_tab[b].n = 0; } }
+    { extern size_t mem_meta_used(void), mem_meta_total(void); printf("[meta] metadata used %u of %u KB\n", (unsigned)(mem_meta_used() >> 10), (unsigned)(mem_meta_total() >> 10)); }
     { extern unsigned m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr, m3d_st_rej; { extern unsigned m3d_bk[8][6]; for (int k = 0; k < 7; k++) printf("[m3dbk] class %d: %u calls, %u ms, %u tris, bbox %u, inside %u, drawn %u\n", k, m3d_bk[k][0], m3d_bk[k][1], m3d_bk[k][2], m3d_bk[k][3], m3d_bk[k][4], m3d_bk[k][5]); }
       printf("[m3d] %u calls rejected early; %u tris (%u textured), bbox pixels %u, inside %u, drawn %u\n", m3d_st_rej, m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr); }
 #endif

@@ -73,6 +73,8 @@ void mem_init(size_t meta_bytes, size_t heap_bytes, size_t stack_words) {
     vm.sp = vm.stack;
 }
 
+size_t mem_meta_used(void) { return (size_t)(meta_ptr - meta_base); }
+size_t mem_meta_total(void) { return (size_t)(meta_end - meta_base); }
 size_t heap_free_bytes(void) { return free_bytes; }
 size_t heap_total_bytes(void) { return heap_hi - heap_lo; }
 
@@ -153,6 +155,7 @@ void heap_stats(void) {
         fprintf(stderr, "  %8u bytes  %6u objs  %s\n", t[best].bytes, t[best].n, t[best].c->name); t[best].c = NULL;
     }
     fprintf(stderr, "  live total %u of %u bytes (free %u)\n", total, (unsigned)(heap_hi - heap_lo), (unsigned)free_bytes);
+    fprintf(stderr, "  metadata used %u of %u KB\n", (unsigned)((meta_ptr - meta_base) >> 10), (unsigned)((meta_end - meta_base) >> 10));
 }
 
 int (*heap_evict_hook)(uint32_t need);   /* optional: free memory by other means (swap file); returns 1 if it freed something */
