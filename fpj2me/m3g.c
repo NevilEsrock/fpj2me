@@ -1023,16 +1023,26 @@ unsigned m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr, m3d_st_rej;
 #else
 #define STAT(x)
 #endif
-static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0, const int32_t *v1, const int32_t *v2, int fl, int32_t *tex, int tw, int th, uint32_t base, int vx, int vy, int vw, int vh) {
+typedef struct { float sx, sy, sz, iw, u, v; int32_t Z, IW, U, V; int ex; } m3dp;
+/* screen-space position of a vertex (clip-space float bits v[0..3]); shared by every triangle that uses the vertex */
+static void m3d_proj(const float *p, int h, int vx, int vy, int vw, int vh, m3dp *o) {
+    float ww = p[3]; if (ww <= 0.0001f) ww = 0.0001f;
+    float iw = 1.0f / ww; o->iw = iw;
+    o->sx = vx + (p[0] * iw * 0.5f + 0.5f) * vw;
+    o->sy = h - (vy + (p[1] * iw * 0.5f + 0.5f) * vh);
+    o->sz = p[2] * iw; o->u = p[4]; o->v = p[5]; o->ex = 0;
+}
+/* integer depth and texture set-up values, computed only for vertices of triangles that survive culling */
+static void m3d_proj_ex(m3dp *o, int useTex) {
+    float z = o->sz * 1000000.0f; o->Z = z > 2.0e9f ? 2000000000 : z < -2.0e9f ? -2000000000 : (int32_t)z;
+    if (useTex) { float q = o->iw; if (q > 100.0f) q = 100.0f; o->IW = (int32_t)(q * 16777216.0f); o->U = (int32_t)(o->u * q * 16777216.0f); o->V = (int32_t)(o->v * q * 16777216.0f); }
+    o->ex = useTex ? 2 : 1;
+}
+static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, m3dp *P0, m3dp *P1, m3dp *P2, int fl, int32_t *tex, int tw, int th, uint32_t base, int vx, int vy, int vw, int vh) {
     int cull = fl & 1, cullBack = fl & 2, useTex = (fl & 4) && tex, dtest = (fl & 8) && dep;
-    const int32_t *v[3] = { v0, v1, v2 };
-    float sx[3], sy[3], sz[3], iw[3];
-    for (int i = 0; i < 3; i++) {
-        float ww = b2f(v[i][3]); if (ww <= 0.0001f) ww = 0.0001f; iw[i] = 1.0f / ww;
-        sx[i] = vx + (b2f(v[i][0]) * iw[i] * 0.5f + 0.5f) * vw;
-        sy[i] = h - (vy + (b2f(v[i][1]) * iw[i] * 0.5f + 0.5f) * vh);
-        sz[i] = b2f(v[i][2]) * iw[i];
-    }
+    m3dp *P[3] = { P0, P1, P2 };
+    float sx[3] = { P0->sx, P1->sx, P2->sx }, sy[3] = { P0->sy, P1->sy, P2->sy };
+    (void)vx; (void)vy; (void)vw; (void)vh;
     float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
     if (area == 0) return;
     if (cull) { int front = area < 0; if (cullBack ? !front : front) return; }
@@ -1055,13 +1065,8 @@ static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0,
     int64_t c0 = (int64_t)(((double)C0 + (double)A0 * (minx + 0.5) + (double)B0 * (miny + 0.5)) * K);
     int64_t c1 = (int64_t)(((double)C1 + (double)A1 * (minx + 0.5) + (double)B1 * (miny + 0.5)) * K);
     int64_t one = 1LL << 30;
-    int32_t Z[3]; for (int i = 0; i < 3; i++) { float z = sz[i] * 1000000.0f; Z[i] = z > 2.0e9f ? 2000000000 : z < -2.0e9f ? -2000000000 : (int32_t)z; }
-    int32_t IW[3], U[3], V[3];
-    if (useTex) for (int i = 0; i < 3; i++) {
-        float q = iw[i]; if (q > 100.0f) q = 100.0f;
-        IW[i] = (int32_t)(q * 16777216.0f);
-        U[i] = (int32_t)(b2f(v[i][4]) * q * 16777216.0f); V[i] = (int32_t)(b2f(v[i][5]) * q * 16777216.0f);
-    }
+    for (int i = 0; i < 3; i++) if (P[i]->ex < (useTex ? 2 : 1)) m3d_proj_ex(P[i], useTex);
+    int32_t Z[3] = { P0->Z, P1->Z, P2->Z }, IW[3] = { P0->IW, P1->IW, P2->IW }, U[3] = { P0->U, P1->U, P2->U }, V[3] = { P0->V, P1->V, P2->V };
     int opaque = (base & 0xffffff) == 0xffffff;
     uint32_t br = base >> 16 & 255, bg = base >> 8 & 255, bb = base & 255;
     for (int y = miny; y < maxy; y++, c0 += dB0, c1 += dB1) {
@@ -1100,7 +1105,9 @@ static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, const int32_t *v0,
 
 static void m3d_rast(slot_t *a) {
     if (!a[0] || !a[4] || !a[5] || !a[6]) return;
-    m3d_tri(ARR32(a[0]), a[1] ? ARR32(a[1]) : NULL, a[2], a[3], ARR32(a[4]), ARR32(a[5]), ARR32(a[6]), a[7], a[8] ? ARR32(a[8]) : NULL, a[9], a[10], (uint32_t)a[11], a[12], a[13], a[14], a[15]);
+    const int32_t *vv[3] = { ARR32(a[4]), ARR32(a[5]), ARR32(a[6]) }; m3dp pp[3];
+    for (int i = 0; i < 3; i++) { float f[6]; for (int e = 0; e < 6; e++) f[e] = b2f(vv[i][e]); m3d_proj(f, a[3], a[12], a[13], a[14], a[15], &pp[i]); }
+    m3d_tri(ARR32(a[0]), a[1] ? ARR32(a[1]) : NULL, a[2], a[3], &pp[0], &pp[1], &pp[2], a[7], a[8] ? ARR32(a[8]) : NULL, a[9], a[10], (uint32_t)a[11], a[12], a[13], a[14], a[15]);
 }
 /* dot product of a matrix row-column pair where zero and one terms of the second operand are skipped:
    x*0 adds nothing and x*1 is exactly x, so the result is the same as the full sum (apart from the sign of an exact zero) */
@@ -1212,12 +1219,12 @@ static void m3d_drawtris_impl(slot_t *a) {
         m[cc * 4 + r] = s;
     }
     if (M3D_REJECT && m3d_offscreen(m, vp, vlen, vstep, vSize, ix, first, count, w, h, c[10], c[11], c[12], c[13])) { STAT(m3d_st_rej++;) return; }
-    static m3dv cache[256]; static uint32_t stamp[256], gen;
+    static m3dv cache[256]; static uint32_t stamp[256], gen; static m3dp pcache[256]; static uint32_t pstamp[256];
     gen++;
     for (int i = 0; i + 2 < count; i += 3) {
-        m3dv tv[3]; int32_t bits[3][6];
+        m3dv tv[3]; int tid[3];
         for (int k = 0; k < 3; k++) {
-            int id = ix ? ix[i + k] : first + i + k;
+            int id = ix ? ix[i + k] : first + i + k; tid[k] = id;
             m3dv *o = &tv[k];
             if (id < 256 && stamp[id] == gen) { *o = cache[id]; }
             else {
@@ -1234,8 +1241,8 @@ static void m3d_drawtris_impl(slot_t *a) {
         }
         float d[3]; for (int k = 0; k < 3; k++) d[k] = tv[k].p[2] + tv[k].p[3];
         if (d[0] <= 0 && d[1] <= 0 && d[2] <= 0) continue;
-        m3dv out[4]; int n = 0;
-        if (d[0] > 0 && d[1] > 0 && d[2] > 0) { out[0] = tv[0]; out[1] = tv[1]; out[2] = tv[2]; n = 3; }
+        m3dv out[4]; int n = 0; const int whole = d[0] > 0 && d[1] > 0 && d[2] > 0;
+        if (whole) { out[0] = tv[0]; out[1] = tv[1]; out[2] = tv[2]; n = 3; }
         else for (int k = 0; k < 3; k++) {
             int j = (k + 1) % 3;
             if (d[k] > 0) out[n++] = tv[k];
@@ -1243,9 +1250,16 @@ static void m3d_drawtris_impl(slot_t *a) {
         }
         for (int t = 0; t < n - 2; t++) {
             const m3dv *A = &out[0], *B = t == 0 ? &out[1] : &out[2], *C = t == 0 ? &out[2] : &out[3];
-            int32_t ba[6], bb[6], bc[6];
-            for (int e = 0; e < 6; e++) { ba[e] = f2b(A->p[e]); bb[e] = f2b(B->p[e]); bc[e] = f2b(C->p[e]); }
-            m3d_tri(col, dep, w, h, ba, bb, bc, fl, tex, c[7], c[8], (uint32_t)c[9], c[10], c[11], c[12], c[13]);
+            m3dp tmp[3], *pp[3]; const m3dv *src[3] = { A, B, C };
+            for (int e = 0; e < 3; e++) {
+                int id = -1;
+                if (whole) id = tid[e];
+                if (whole && id >= 0 && id < 256) {
+                    if (pstamp[id] != gen) { m3d_proj(src[e]->p, h, c[10], c[11], c[12], c[13], &pcache[id]); pstamp[id] = gen; }
+                    pp[e] = &pcache[id];
+                } else { m3d_proj(src[e]->p, h, c[10], c[11], c[12], c[13], &tmp[e]); pp[e] = &tmp[e]; }
+            }
+            m3d_tri(col, dep, w, h, pp[0], pp[1], pp[2], fl, tex, c[7], c[8], (uint32_t)c[9], c[10], c[11], c[12], c[13]);
         }
     }
 }
