@@ -81,7 +81,7 @@ size_t heap_total_bytes(void) { return heap_hi - heap_lo; }
 /* Large objects are carved from the END of the highest free block that fits, small ones from the
  * start of the first fit: this keeps big arrays (images, resources) away from the small-object
  * churn at the bottom of the heap, which is what fragments a non-moving collector. */
-#define LARGE_BYTES 2048
+#define LARGE_BYTES 32768   /* was 2048: 2-32 KB arrays (vertex buffers, small textures) interleaved with the 64-150 KB texture blocks at the top and left holes too small for a 256 KB request */
 static uint32_t try_alloc_large(uint32_t bytes) {
     uint32_t *link = &fl_head, *best = NULL;
     while (*link) { FB *b = R2P(*link); if (b->size >= bytes) best = link; link = &b->next; }
