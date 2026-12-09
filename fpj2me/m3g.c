@@ -524,6 +524,27 @@ static void raster_body(const PV *p0, const PV *p1, const PV *p2) {
     if (ra < C_cy0) ra = C_cy0;
     if (rb > C_cy1) rb = C_cy1;
     if (ra >= rb) return;
+    /* edges: long (t0->t2), short upper (t0->t1), short lower (t1->t2) */
+    int64_t slL = 0, slA = 0, slB = 0;
+    int xt0 = t[0]->sx, xt1 = t[1]->sx, xt2 = t[2]->sx;
+    if (ymax > ymin) slL = sdiv16(xt2 - xt0, ymax - ymin);
+    if (ymid > ymin) slA = sdiv16(xt1 - xt0, ymid - ymin);
+    if (ymax > ymid) slB = sdiv16(xt2 - xt1, ymax - ymid);
+    /* a triangle that covers no pixel centre draws nothing: find out before the (expensive) gradient set-up */
+    {
+        int any = 0;
+        for (int y = ra; y < rb; y++) {
+            int yc = y * 16 + 8;
+            int64_t xa = ((int64_t)xt0 << 16) + slL * (yc - ymin), xb;
+            if (yc < ymid) xb = ((int64_t)xt0 << 16) + slA * (yc - ymin); else xb = ((int64_t)xt1 << 16) + slB * (yc - ymid);
+            if (xa > xb) { int64_t s2 = xa; xa = xb; xb = s2; }
+            int xs = (int)((xa - (8 << 16) + (1 << 20) - 1) >> 20), xe = (int)((xb - (8 << 16) + (1 << 20) - 1) >> 20);
+            if (xs < C_cx0) xs = C_cx0;
+            if (xe > C_cx1) xe = C_cx1;
+            if (xs < xe) { any = 1; break; }
+        }
+        if (!any) return;
+    }
     /* attribute gradients */
     const int tex = C_func >= 0;
     int64_t a0[10], a1[10], a2[10]; int na = 0;
@@ -594,12 +615,6 @@ static void raster_body(const PV *p0, const PV *p1, const PV *p2) {
     }
     int act[10], nact = 0;
     for (int k = 0; k < na; k++) if (!((k == 0 && !needz) || (k >= 1 && k <= 3 && !needrgb) || (k == 4 && !needa))) act[nact++] = k;
-    /* edges: long (t0->t2), short upper (t0->t1), short lower (t1->t2) */
-    int64_t slL = 0, slA = 0, slB = 0;
-    int xt0 = t[0]->sx, xt1 = t[1]->sx, xt2 = t[2]->sx;
-    if (ymax > ymin) slL = sdiv16(xt2 - xt0, ymax - ymin);
-    if (ymid > ymin) slA = sdiv16(xt1 - xt0, ymid - ymin);
-    if (ymax > ymid) slB = sdiv16(xt2 - xt1, ymax - ymid);
 #ifdef M3G_BENCH
     unsigned pf_t0 = NOW();
 #endif
