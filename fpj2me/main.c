@@ -668,7 +668,7 @@ static int fpjvm_main(int argc, char **argv) {
 		   still needs more, the VM takes it from the top of the heap. */
 		uint32_t cb_rt, cb_app; res_class_bytes(&cb_rt, &cb_app);
 		size_t bm = (((avail >> 3) + 31) / 32) * 4 * 2;
-		meta = bm + 8192 * 4 + 16 * 1024 * 4 + (size_t)vm.thread_stack_words * 4 * 6 + (size_t)cb_app / 10 * 17 + cb_rt / 2 + (64u << 10);
+		meta = bm + 8192 * 4 + 16 * 1024 * 4 + (size_t)vm.thread_stack_words * 4 * 6 + (size_t)cb_app / 10 * 17 + cb_rt / 2 + (32u << 10);
 		if (meta < (256u << 10)) meta = 256u << 10;
 		printf("metadata sized from the jars: app classes %u KB, runtime classes %u KB\n", (unsigned)(cb_app >> 10), (unsigned)(cb_rt >> 10));
 	}
