@@ -658,16 +658,25 @@ static int fpjvm_main(int argc, char **argv) {
 	printf("RAM: largest free block %u KB\n", (unsigned)(avail >> 10)); fflush(stdout);
 	if (avail < reserve + (256u << 10)) { printf("not enough memory\n"); return 1; }
 	avail -= reserve;
-	meta = cfg.meta_kb ? (size_t)cfg.meta_kb << 10 : avail / 5;
-	if (!cfg.meta_kb) { if (meta < (160u << 10)) meta = 160u << 10; if (meta > (6u << 20)) meta = 6u << 20; }
+	vm.classpath = cfg.cp;
+	res_init(cfg.cp);
+	vm.thread_stack_words = cfg.tstack_kb ? cfg.tstack_kb * 256 : (avail > (4u << 20) ? 4096 : 1024);
+	if (cfg.meta_kb) meta = (size_t)cfg.meta_kb << 10;
+	else {
+		/* metadata = what the VM itself needs (GC bitmaps, mark and VM stacks, a few thread stacks) + room for the classes in the jars:
+		   about 1.7x the game's class bytes, and half of the runtime library's (only part of it gets loaded); no upper limit. If a game
+		   still needs more, the VM takes it from the top of the heap. */
+		uint32_t cb_rt, cb_app; res_class_bytes(&cb_rt, &cb_app);
+		size_t bm = (((avail >> 3) + 31) / 32) * 4 * 2;
+		meta = bm + 8192 * 4 + 16 * 1024 * 4 + (size_t)vm.thread_stack_words * 4 * 6 + (size_t)cb_app / 10 * 17 + cb_rt / 2 + (64u << 10);
+		if (meta < (256u << 10)) meta = 256u << 10;
+		printf("metadata sized from the jars: app classes %u KB, runtime classes %u KB\n", (unsigned)(cb_app >> 10), (unsigned)(cb_rt >> 10));
+	}
 	if (cfg.heap_kb) heap = (size_t)cfg.heap_kb << 10;
 	else heap = avail - meta - 64;
 	if (meta + heap > avail) { printf("heap_kb/meta_kb too large (max %u KB)\n", (unsigned)(avail >> 10)); return 1; }
-	vm.thread_stack_words = cfg.tstack_kb ? cfg.tstack_kb * 256 : (avail > (4u << 20) ? 4096 : 1024);
 	printf("heap %u KB, metadata %u KB\n", (unsigned)(heap >> 10), (unsigned)(meta >> 10)); fflush(stdout);
 
-	vm.classpath = cfg.cp;
-	res_init(cfg.cp);
 	mem_init(meta, heap, 16 * 1024);
 	natives_init();
 	if (strcmp(cfg.jazelle, "off")) {

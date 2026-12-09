@@ -5,7 +5,7 @@
 #include <sys/mman.h>
 #endif
 
-static uint8_t *meta_base, *meta_ptr, *meta_end;
+static uint8_t *meta_base, *meta_ptr, *meta_end; static size_t meta_used, meta_total0;
 static uint32_t heap_lo, heap_hi;
 static uint32_t *bm_start, *bm_mark;
 static uint32_t ngran;
@@ -41,11 +41,12 @@ static void *big_alloc(size_t n) {
 #endif
 }
 
+static int meta_grow(size_t n);
 void *meta_alloc(size_t n) {
     n = (n + 7) & ~(size_t)7;
-    if (meta_ptr + n > meta_end) die("out of metadata memory");
+    if (meta_ptr + n > meta_end && !meta_grow(n)) die("out of metadata memory");
     void *p = meta_ptr;
-    meta_ptr += n;
+    meta_ptr += n; meta_used += n;
     return p;
 }
 
@@ -55,7 +56,7 @@ void *meta_alloc(size_t n) {
 
 void mem_init(size_t meta_bytes, size_t heap_bytes, size_t stack_words) {
     meta_base = meta_ptr = big_alloc(meta_bytes);
-    meta_end = meta_base + meta_bytes;
+    meta_end = meta_base + meta_bytes; meta_total0 = meta_bytes;
     heap_bytes &= ~(size_t)7;
     uint8_t *h = big_alloc(heap_bytes + 8);
     heap_lo = (P2R(h) + 7) & ~7u;
@@ -73,8 +74,29 @@ void mem_init(size_t meta_bytes, size_t heap_bytes, size_t stack_words) {
     vm.sp = vm.stack;
 }
 
-size_t mem_meta_used(void) { return (size_t)(meta_ptr - meta_base); }
-size_t mem_meta_total(void) { return (size_t)(meta_end - meta_base); }
+/* The metadata block is sized from the jar at start-up; if a game still needs more (many lazily loaded classes), take it from the
+ * top of the heap, as long as the top of the heap is free (no GC here: a class may be half loaded). */
+static uint32_t meta_stolen;
+static int meta_grow(size_t n) {
+    if (!heap_hi) return 0;
+    uint32_t chunk = (uint32_t)((n + 65535) & ~(size_t)65535);
+    {
+        uint32_t last = 0; for (uint32_t l = fl_head; l; l = ((FB *)R2P(l))->next) last = l;
+        if (last) {
+            FB *b = R2P(last);
+            if (last + b->size == heap_hi && b->size >= chunk + 8) {
+                b->size -= chunk; heap_hi -= chunk; ngran = (heap_hi - heap_lo) >> 3; free_bytes -= chunk;
+                meta_ptr = R2P(heap_hi); meta_end = meta_ptr + chunk; meta_stolen += chunk;
+                fprintf(stderr, "[metadata full: took %u KB from the top of the heap (total %u KB)]\n", chunk >> 10, meta_stolen >> 10);
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+size_t mem_meta_used(void) { return meta_used; }
+size_t mem_meta_total(void) { return meta_total0 + meta_stolen; }
 size_t heap_free_bytes(void) { return free_bytes; }
 size_t heap_total_bytes(void) { return heap_hi - heap_lo; }
 
@@ -155,7 +177,7 @@ void heap_stats(void) {
         fprintf(stderr, "  %8u bytes  %6u objs  %s\n", t[best].bytes, t[best].n, t[best].c->name); t[best].c = NULL;
     }
     fprintf(stderr, "  live total %u of %u bytes (free %u)\n", total, (unsigned)(heap_hi - heap_lo), (unsigned)free_bytes);
-    fprintf(stderr, "  metadata used %u of %u KB\n", (unsigned)((meta_ptr - meta_base) >> 10), (unsigned)((meta_end - meta_base) >> 10));
+    fprintf(stderr, "  metadata used %u of %u KB\n", (unsigned)(meta_used >> 10), (unsigned)((meta_total0 + meta_stolen) >> 10));
 }
 
 int (*heap_evict_hook)(uint32_t need);   /* optional: free memory by other means (swap file); returns 1 if it freed something */

@@ -121,6 +121,7 @@ void vm_enum_roots(void);
 Class *class_find(const char *name);
 void res_init(const char *classpath);              /* ";"-separated dirs and .jar files */
 int res_add(const char *path);
+void res_class_bytes(uint32_t *rt, uint32_t *app);
 int res_inflate(const uint8_t *in, uint32_t inlen, uint8_t *out, uint32_t outlen);
 int res_size(const char *name, uint32_t *len);
 int res_read(const char *name, uint8_t *dst);

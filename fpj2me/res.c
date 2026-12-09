@@ -254,6 +254,19 @@ static int res_find(const char *name, Src **ps, JEnt **pj, uint32_t *size) {
     return 0;
 }
 
+/* total uncompressed size of the .class files on the classpath: rt = runtime-library jar, app = everything else (sizes the VM metadata) */
+void res_class_bytes(uint32_t *rt, uint32_t *app) {
+    *rt = *app = 0;
+    for (int i = 0; i < nsrc; i++) {
+        Src *s = &srcs[i]; if (!s->is_jar) continue;
+        int isrt = 0; for (const char *q = s->path; *q; q++) if (!strncmp(q, "fpjvm_rt.jar", 12)) isrt = 1;
+        for (int k = 0; k < s->nent; k++) {
+            size_t nl = strlen(s->ent[k].name);
+            if (nl > 6 && !strcmp(s->ent[k].name + nl - 6, ".class")) *(isrt ? rt : app) += s->ent[k].usize;
+        }
+    }
+}
+
 int res_size(const char *name, uint32_t *len) { Src *s; JEnt *j; return res_find(name, &s, &j, len); }
 
 /* Read a resource straight into dst (size from res_size). Returns 1 on success. */
