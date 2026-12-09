@@ -61,7 +61,7 @@ public final class Graphics3D {
         N3.clear(pix, depthOn ? depth : null, stride, x0, y0, x1, y1, col, cc, dc);
         if (b != null && b.img != null && cc != 0) {
             Image2D im = b.img; int ix = b.cx, iy = b.cy, iw = b.cw == 0 ? im.w : b.cw, ih = b.ch == 0 ? im.h : b.ch;
-            N3.bg(pix, stride, x0, y0, x1, y1, ox + vx, oy + vy, vw, vh, im.pix, im.al, im.w, im.h, ix, iy, iw, ih, b.mx == Background.REPEAT ? 1 : 0, b.my == Background.REPEAT ? 1 : 0);
+            N3.bg(pix, stride, x0, y0, x1, y1, ox + vx, oy + vy, vw, vh, im.px(), im.alp(), im.w, im.h, ix, iy, iw, ih, b.mx == Background.REPEAT ? 1 : 0, b.my == Background.REPEAT ? 1 : 0);
         }
     }
     public void render(VertexBuffer vb, IndexBuffer ib, Appearance ap, Transform t) { render(vb, ib, ap, t, -1); }
@@ -86,21 +86,21 @@ public final class Graphics3D {
         c[31] = 0; c[32] = 0; c[33] = 0; c[34] = 0; c[35] = 0;
         /* two texture units: unit 0 = ALPHA mask (blend), unit 1 = colour texture: the mask only scales the alpha (terrain layers) */
         if (tx != null && ap.tex[1] != null && tx.img.fmt == Image2D.ALPHA && ap.tex[1].img.fmt != Image2D.ALPHA && vb.tc.length > 1 && vb.tc[1] != null && vb.tc[0] != null
-                && vb.tc[0].s == vb.tc[1].s && vb.tc[0].b == vb.tc[1].b && vb.tcScale[1] != 0f && tx.img.al != null) {
+                && vb.tc[0].s == vb.tc[1].s && vb.tc[0].b == vb.tc[1].b && vb.tcScale[1] != 0f && tx.img.alp() != null) {
             mk = tx; tx = ap.tex[1]; tci = 1;
         }
         VertexArray tc = vb.tc.length > tci ? vb.tc[tci] : null;
         short[] tp = null; byte[] ta = null; short[] tpix = null; byte[] tal = null;
         if (tx != null && tc != null) {
             c[21] = tx.blend; c[22] = tx.img.w; c[23] = tx.img.h; c[24] = tx.wrapS == Texture2D.WRAP_CLAMP ? 1 : 0; c[25] = tx.wrapT == Texture2D.WRAP_CLAMP ? 1 : 0;
-            c[12] = tc.nc; tp = tc.s; ta = tc.b; tpix = tx.img.pix; tal = tx.img.al; c[29] = tx.bc;
+            c[12] = tc.nc; tp = tc.s; ta = tc.b; tpix = tx.img.px(); tal = tx.img.alp(); c[29] = tx.bc;
             f[36] = vb.tcScale[tci]; f[37] = vb.tcBias[tci][0]; f[38] = vb.tcBias[tci][1];
             if (mk != null) {
                 int n = tx.img.w * tx.img.h, mn = mk.img.w * mk.img.h;
                 if (tx.comb == null || tx.combMask != mk.img || tx.comb.length != n + mn) {
                     byte[] cb = new byte[n + mn];
-                    if (tx.img.al != null) System.arraycopy(tx.img.al, 0, cb, 0, n); else for (int i = 0; i < n; i++) cb[i] = (byte) 255;
-                    System.arraycopy(mk.img.al, 0, cb, n, mn);
+                    if (tx.img.alp() != null) System.arraycopy(tx.img.alp(), 0, cb, 0, n); else for (int i = 0; i < n; i++) cb[i] = (byte) 255;
+                    System.arraycopy(mk.img.alp(), 0, cb, n, mn);
                     tx.comb = cb; tx.combMask = mk.img;
                 }
                 tal = tx.comb;
@@ -275,8 +275,8 @@ public final class Graphics3D {
             else {
                 Image2D q = new Image2D(s.img.fmt, pw, ph);
                 for (int y = 0; y < ih; y++) {
-                    System.arraycopy(s.img.pix, y * iw, q.pix, y * pw, iw);
-                    if (q.al != null && s.img.al != null) System.arraycopy(s.img.al, y * iw, q.al, y * pw, iw);
+                    System.arraycopy(s.img.px(), y * iw, q.pix, y * pw, iw);
+                    if (q.al != null && s.img.alp() != null) System.arraycopy(s.img.alp(), y * iw, q.al, y * pw, iw);
                 }
                 s.pimg = q;
             }

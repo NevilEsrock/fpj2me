@@ -218,6 +218,22 @@ static void heap_layout(void) {
     strip[nstrip] = 0; fprintf(stderr, "  occupancy per 128 KB: %s\n", strip);
 }
 
+uint32_t heap_evict_want;   /* size of the failed allocation, for the swap hook */
+/* walk the live objects in address order: fn(object, size, free bytes just before it); a final call with object 0 gives the free bytes at the end */
+void heap_each_gap(void (*fn)(ref_t, uint32_t, uint32_t, void *), void *u) {
+    uint32_t g = 0, prev_end = 0;
+    while (g < ngran) {
+        if ((g & 31) == 0 && bm_start[g >> 5] == 0) { g += 32; continue; }
+        if (BIT_GET(bm_start, g)) {
+            uint32_t a = heap_lo + g * 8; const uint32_t *o = OW(a); const Class *c = R2P(o[0]);
+            uint32_t sz = obj_bytes(c, c->is_array ? o[1] : 0);
+            fn(a, sz, (g - prev_end) * 8, u);
+            g += sz >> 3; prev_end = g;
+        } else g++;
+    }
+    fn(0, 0, (ngran > prev_end ? ngran - prev_end : 0) * 8, u);
+}
+
 ref_t heap_alloc(Class *cls, uint32_t arrlen) {
     uint64_t want = cls->is_array ? 8 + (uint64_t)arrlen * cls->elemsize : (uint64_t)cls->inst_words * 4;
     if (want > heap_hi - heap_lo) return 0;
@@ -226,6 +242,7 @@ ref_t heap_alloc(Class *cls, uint32_t arrlen) {
     if (!a) {
         heap_gc();
         a = try_alloc(bytes);
+        heap_evict_want = bytes;
         for (int k = 1; !a && heap_evict_hook && k <= 4; k++) { if (!heap_evict_hook(bytes << k)) break; heap_gc(); a = try_alloc(bytes); }
         if (!a) {
             static int oom_n;

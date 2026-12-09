@@ -701,33 +701,107 @@ static void g_fsExists(slot_t *a) {
 int swap_on = 0; char swap_path[96] = "fpjvm.swp"; uint32_t swap_cap = 4096u * 1024;
 static FILE *swf, *swr; static int sw_dirty; static uint32_t swf_end, swf_nev, swf_nrest, swf_restkb; static int swf_bad;
 static int32_t sw_prev1, sw_prev2;   /* Image.clock at the start of the last two frames: pictures used since then are the working set */
-static Class *img_cls; static int f_w, f_h, f_pix, f_alpha, f_mut, f_swp, f_lru, f_swa;
-typedef struct { ref_t o; int32_t lru; uint32_t sz; } swcand;
+/* two kinds of swappable picture: lcdui Image (immutable PNGs) and M3G Image2D (textures; a copy in the swap file is dropped when set() changes it) */
+typedef struct { Class *cls; int w, h, pix, alpha, mut, swp, lru, swa, anymut; } swk;
+static swk sk[2]; static int sk_ready;
+typedef struct { ref_t o; int32_t lru; uint32_t sz; int k; } swcand;
 static swcand sw_c[192]; static int sw_n; static int32_t sw_max;
+extern uint32_t heap_evict_want;
+extern void heap_each_gap(void (*fn)(ref_t, uint32_t, uint32_t, void *), void *u);
+static int sk_setup(void) {
+    static const char *names[2] = { "javax/microedition/lcdui/Image", "javax/microedition/m3g/Image2D" };
+    for (int k = 0; k < 2; k++) {
+        Field *f; swk *c = &sk[k]; c->cls = class_find(names[k]);
+        if (!c->cls) { if (k == 0) return 0; continue; }   /* no M3G classes loaded yet: nothing of that kind exists */
+#define FL(v, n, d) f = class_find_field(c->cls, n, d); if (!f) return 0; c->v = f->slot;
+        FL(w, "w", "I") FL(h, "h", "I") FL(pix, "pix", "[S") FL(alpha, k ? "al" : "alpha", "[B") FL(mut, "mutable", "Z")
+        FL(swp, "swp", "I") FL(lru, "lru", "I") FL(swa, "swa", "I")
+        c->anymut = k;   /* Image2D: mutable ones are fine too (set() invalidates the file copy) */
+    }
+    return 1;
+}
+static int sw_kind(const uint32_t *o) {
+    for (int k = 0; k < 2; k++) if (sk[k].cls && R2P(o[0]) == (void *)sk[k].cls) return k;
+    return -1;
+}
+/* is this object a swap candidate (drawn before the threshold, pixels present, big enough)? returns its size or 0 */
+static uint32_t sw_cand_ok(const uint32_t *o, int k, int32_t thr) {
+    const swk *c = &sk[k];
+    if (!o[c->pix] || !o[c->lru] || (int32_t)o[c->lru] > thr) return 0;
+    if ((o[c->mut] & 0xff) && !c->anymut) return 0;
+    { uint32_t n = o[c->w] * o[c->h]; if (n < 128) return 0; return n * 2 + (o[c->alpha] ? n : 0); }
+}
 static void sw_scan(ref_t r, void *u) {
-    uint32_t *o = OW(r); (void)u;
-    if (R2P(o[0]) != (void *)img_cls) return;
-    if ((int32_t)o[f_lru] > sw_max) sw_max = (int32_t)o[f_lru];
-    if (!o[f_pix] || !o[f_lru] || (o[f_mut] & 0xff) || sw_n >= 192) return;
-    { uint32_t n = o[f_w] * o[f_h]; if (n < 128) return;
-      sw_c[sw_n].o = r; sw_c[sw_n].lru = (int32_t)o[f_lru]; sw_c[sw_n].sz = n * 2 + (o[f_alpha] ? n : 0); sw_n++; }
+    uint32_t *o = OW(r); int k = sw_kind(o); (void)u;
+    if (k < 0) return;
+    if ((int32_t)o[sk[k].lru] > sw_max) sw_max = (int32_t)o[sk[k].lru];
+    if (sw_n >= 192) return;
+    { uint32_t sz = sw_cand_ok(o, k, 0x7fffffff); if (!sz) return;
+      sw_c[sw_n].o = r; sw_c[sw_n].lru = (int32_t)o[sk[k].lru]; sw_c[sw_n].sz = sz; sw_c[sw_n].k = k; sw_n++; }
+}
+/* write one picture to the swap file (once; the copy stays valid while the picture is unchanged) and drop its pixel arrays */
+static int sw_out(ref_t r, int k, uint32_t *freed) {
+    const swk *c = &sk[k]; uint32_t *o = OW(r); uint32_t n = o[c->w] * o[c->h], hasa = o[c->alpha] != 0;
+    if (!o[c->swp]) {
+        uint32_t tot = n * 2 + (hasa ? n : 0);
+        if (swf_end + tot > swap_cap) return 0;
+        fseek(swf, swf_end, SEEK_SET);
+        if (fwrite(ARR16(o[c->pix]), 2, n, swf) != n || (hasa && fwrite(ARR8(o[c->alpha]), 1, n, swf) != n)) {
+            fprintf(stderr, "[swap] write failed, disabled\n"); swf_bad = 1; return -1; }
+        o[c->swp] = swf_end + 1; o[c->swa] = hasa; swf_end += tot; sw_dirty = 1;
+    }
+    o[c->pix] = 0; o[c->alpha] = 0; *freed += n * 2 + (hasa ? n : 0); swf_nev++;
+    return 1;
+}
+/* find the cheapest run of neighbouring candidates whose removal (with the free gaps between them) leaves one hole of at least 'want' bytes */
+#define SWR 96
+typedef struct { ref_t o; uint32_t size, gap; int k; } swrun;
+static swrun wr[SWR]; static int wn; static int32_t w_thr; static uint32_t w_want, w_bestcost; static ref_t w_best[SWR]; static int w_bestk[SWR], w_bestn;
+static void w_close(uint32_t gapc) {
+    for (int i = 0; i < wn; i++) {
+        uint32_t span = wr[i].gap, cost = 0;
+        for (int j = i; j < wn; j++) {
+            if (j > i) span += wr[j].gap;
+            span += wr[j].size; cost += wr[j].size;
+            uint32_t tot = span + (j == wn - 1 ? gapc : wr[j + 1].gap);
+            if (tot >= w_want) {
+                if (cost < w_bestcost) { w_bestcost = cost; w_bestn = 0; for (int q = i; q <= j; q++) { w_best[w_bestn] = wr[q].o; w_bestk[w_bestn++] = wr[q].k; } }
+                break;
+            }
+        }
+    }
+    wn = 0;
+}
+static void w_visit(ref_t r, uint32_t size, uint32_t gap, void *u) {
+    (void)u;
+    if (!r) { w_close(gap); return; }
+    uint32_t *o = OW(r); int k = sw_kind(o);
+    if (k >= 0 && sw_cand_ok(o, k, w_thr) && wn < SWR) { wr[wn].o = r; wr[wn].size = size; wr[wn].gap = gap; wr[wn].k = k; wn++; return; }
+    w_close(gap);
 }
 static int swap_evict(uint32_t need) {
     uint32_t freed = 0, goal = need > 32768 ? need : 32768;
     if (!swap_on || swf_bad) return 0;
-    if (!img_cls) {
-        Field *f; img_cls = class_find("javax/microedition/lcdui/Image");
-        if (!img_cls) { swf_bad = 1; return 0; }
-#define FL(v, n, d) f = class_find_field(img_cls, n, d); if (!f) { swf_bad = 1; return 0; } v = f->slot;
-        FL(f_w, "w", "I") FL(f_h, "h", "I") FL(f_pix, "pix", "[S") FL(f_alpha, "alpha", "[B") FL(f_mut, "mutable", "Z")
-        FL(f_swp, "swp", "I") FL(f_lru, "lru", "I") FL(f_swa, "swa", "I")
-    }
+    if (!sk_ready) { if (!sk_setup()) { swf_bad = 1; return 0; } sk_ready = 1; }
+    else if (!sk[1].cls) { sk_setup(); }   /* M3G classes may have been loaded since */
     if (!swf) {
         swf = fopen(swap_path, "w+b");
         if (!swf) { swf_bad = 1; fprintf(stderr, "[swap] cannot create %s\n", swap_path); return 0; }
         fprintf(stderr, "[swap] enabled: %s, up to %u KB\n", swap_path, swap_cap >> 10);
     }
     sw_n = 0; sw_max = 0; heap_each(sw_scan, NULL);
+    /* a big allocation failed although enough memory is free in total: evict the cheapest group of neighbouring pictures that opens one big enough hole */
+    if (heap_evict_want >= 65536) {
+        for (int pass = 0; pass < 3; pass++) {
+            w_thr = pass == 0 ? sw_prev2 : pass == 1 ? sw_prev1 : 0x7fffffff; w_want = heap_evict_want; w_bestcost = 0xffffffffu; w_bestn = 0; wn = 0;
+            heap_each_gap(w_visit, NULL);
+            if (w_bestn) {
+                for (int q = 0; q < w_bestn; q++) { int r = sw_out(w_best[q], w_bestk[q], &freed); if (r < 0) return freed > 0; }
+                fprintf(stderr, "[swap] opened a hole for %u KB: %d pictures, %u KB written out\n", w_want >> 10, w_bestn, freed >> 10);
+                return freed > 0;
+            }
+        }
+    }
     while (freed < goal) {
         int best = -1, i, pass;
         /* least recently used first; pictures drawn in the last two frames go only when nothing older is left */
@@ -737,17 +811,7 @@ static int swap_evict(uint32_t need) {
                 if (sw_c[i].o && sw_c[i].lru <= thr && (best < 0 || sw_c[i].lru < sw_c[best].lru)) best = i;
         }
         if (best < 0) break;
-        { uint32_t *o = OW(sw_c[best].o); uint32_t n = o[f_w] * o[f_h], hasa = o[f_alpha] != 0;
-          sw_c[best].o = 0;
-          if (!o[f_swp]) {
-              uint32_t tot = n * 2 + (hasa ? n : 0);
-              if (swf_end + tot > swap_cap) continue;
-              fseek(swf, swf_end, SEEK_SET);
-              if (fwrite(ARR16(o[f_pix]), 2, n, swf) != n || (hasa && fwrite(ARR8(o[f_alpha]), 1, n, swf) != n)) {
-                  fprintf(stderr, "[swap] write failed, disabled\n"); swf_bad = 1; break; }
-              o[f_swp] = swf_end + 1; o[f_swa] = hasa; swf_end += tot; sw_dirty = 1;
-          }
-          o[f_pix] = 0; o[f_alpha] = 0; freed += n * 2 + (hasa ? n : 0); swf_nev++; }
+        { ref_t r = sw_c[best].o; int k = sw_c[best].k; sw_c[best].o = 0; int res = sw_out(r, k, &freed); if (res < 0) break; }
     }
     return freed > 0;
 }

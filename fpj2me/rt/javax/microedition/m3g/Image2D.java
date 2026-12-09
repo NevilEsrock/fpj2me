@@ -4,6 +4,14 @@ import javax.microedition.lcdui.M3GBridge;
 public class Image2D extends Object3D {
     public static final int ALPHA = 96, LUMINANCE = 97, LUMINANCE_ALPHA = 98, RGB = 99, RGBA = 100;
     int fmt, w, h; boolean mutable; short[] pix; byte[] al;   // RGB565 colour (+ alpha plane)
+    int swp, lru, swa;   // swap-file support (used only when swap = 1): pix/al are read through px()/alp()
+    short[] px() { if (pix == null) restore(); lru = M3GBridge.tick(); return pix; }
+    byte[] alp() { if (pix == null) restore(); return al; }
+    void restore() {
+        short[] p = new short[w * h]; byte[] a = swa != 0 ? new byte[w * h] : null;
+        M3GBridge.swapRead(swp - 1, p, a);
+        pix = p; al = a;
+    }
     public Image2D(int format, int width, int height) {
         this(format, width, height, null);
         mutable = true;
@@ -41,6 +49,7 @@ public class Image2D extends Object3D {
     public void set(int x, int y, int width, int height, byte[] image) { if (image == null) throw new NullPointerException(); if (!mutable) throw new IllegalStateException(); set(x, y, width, height, image, true); }
     private void set(int x, int y, int width, int height, byte[] d, boolean chk) {
         if (x < 0 || y < 0 || width < 0 || height < 0 || x + width > w || y + height > h || d.length < width * height * bpp(fmt)) throw new IllegalArgumentException();
+        px(); swp = 0;   // bring the pixels back and drop the stale swap-file copy
         cv(pix, al, d, fmt, x, y, w, width, height);
     }
     static native void cv(short[] pix, byte[] al, byte[] d, int fmt, int x, int y, int w, int width, int height);
