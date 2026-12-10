@@ -13,7 +13,7 @@ public class Group extends Node {
     public void removeChild(Node n) { if (n != null && kids.removeElement(n)) { n.parent = null; karr = null; } }
     public int getChildCount() { return kids.size(); }
     public Node getChild(int i) { if (i < 0 || i >= kids.size()) throw new IndexOutOfBoundsException(); return (Node) kids.elementAt(i); }
-    Object3D[] refs() { Object3D[] r = new Object3D[kids.size()]; for (int i = 0; i < r.length; i++) r[i] = (Node) kids.elementAt(i); return r; }
+    Object3D[] refs() { return kidArray(); }
     void copyNode(Node o) { copyBase(o); tx = o.tx; ty = o.ty; tz = o.tz; sx = o.sx; sy = o.sy; sz = o.sz; oa = o.oa; ox = o.ox; oy = o.oy; oz = o.oz; tr.set(o.tr); hasTr = o.hasTr; renderingEnable = o.renderingEnable; pickingEnable = o.pickingEnable; alphaFactor = o.alphaFactor; scope = o.scope; }
     public Object3D duplicate() { Group g = new Group(); g.copyNode(this); for (int i = 0; i < kids.size(); i++) g.addChild((Node) ((Node) kids.elementAt(i)).duplicate()); return g; }
     public boolean pick(int scope, float x, float y, float z, float dx, float dy, float dz, RayIntersection ri) { return false; }

@@ -1348,7 +1348,105 @@ static void m3d_dpx(slot_t *a) {
           out[d] = px; }
     }
 }
+#ifndef G_HOST
+#include "fpmath.h"
+#define M3_SQRT fp_sqrt
+#define M3_SIN fp_sin
+#define M3_COS fp_cos
+#define M3_ACOS fp_acos
+#endif
+
+/* ---- scene-graph helpers (exact C ports of the Java code they replace: same float operation order) ---- */
+/* a = a * b (4x4, row-major) */
+static void g_mul(float *a, const float *b) {
+    float r[16];
+    for (int i = 0; i < 16; i += 4) {
+        float a0 = a[i], a1 = a[i + 1], a2 = a[i + 2], a3 = a[i + 3];
+        r[i] = a0 * b[0] + a1 * b[4] + a2 * b[8] + a3 * b[12];
+        r[i + 1] = a0 * b[1] + a1 * b[5] + a2 * b[9] + a3 * b[13];
+        r[i + 2] = a0 * b[2] + a1 * b[6] + a2 * b[10] + a3 * b[14];
+        r[i + 3] = a0 * b[3] + a1 * b[7] + a2 * b[11] + a3 * b[15];
+    }
+    memcpy(a, r, sizeof r);
+}
+/* a = a * b for affine a and b (last row 0 0 0 1 is kept) */
+static void g_aff(float *a, const float *b) {
+    float r[16];
+    float b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5], b6 = b[6], b7 = b[7], b8 = b[8], b9 = b[9], b10 = b[10], b11 = b[11];
+    for (int i = 0; i < 12; i += 4) {
+        float a0 = a[i], a1 = a[i + 1], a2 = a[i + 2];
+        r[i] = a0 * b0 + a1 * b4 + a2 * b8;
+        r[i + 1] = a0 * b1 + a1 * b5 + a2 * b9;
+        r[i + 2] = a0 * b2 + a1 * b6 + a2 * b10;
+        r[i + 3] = a0 * b3 + a1 * b7 + a2 * b11 + a[i + 3];
+    }
+    memcpy(a, r, 12 * sizeof(float));
+}
+static void g_transl(float *m, float tx, float ty, float tz) {
+    for (int i = 0; i < 4; i++) m[i * 4 + 3] = m[i * 4 + 3] + (m[i * 4] * tx + m[i * 4 + 1] * ty + m[i * 4 + 2] * tz);
+}
+static void g_scale(float *m, float sx, float sy, float sz) {
+    for (int i = 0; i < 4; i++) { m[i * 4] *= sx; m[i * 4 + 1] *= sy; m[i * 4 + 2] *= sz; }
+}
+/* m = m * rotation(angle degrees about the axis); returns 1 (and leaves m alone) if the axis has zero length */
+static int g_rot(float *m, float angle, float ax, float ay, float az) {
+    double l = M3_SQRT((double)(ax * ax + ay * ay + az * az));
+    if (l == 0.0) return 1;
+    double r = (double)angle * 3.14159265358979 / 180.0, c = M3_COS(r), s = M3_SIN(r), x = ax / l, y = ay / l, z = az / l, t = 1.0 - c;
+    float R[16] = { 0 };
+    R[0] = (float)(t * x * x + c); R[1] = (float)(t * x * y - s * z); R[2] = (float)(t * x * z + s * y);
+    R[4] = (float)(t * x * y + s * z); R[5] = (float)(t * y * y + c); R[6] = (float)(t * y * z - s * x);
+    R[8] = (float)(t * x * z - s * y); R[9] = (float)(t * y * z + s * x); R[10] = (float)(t * z * z + c); R[15] = 1.0f;
+    g_mul(m, R);
+    return 0;
+}
+/* keyframe interpolation between p and q (nc components) */
+static void g_kmix(const float *p, const float *q, float u, float *out, int nc, int interp) {
+    if ((interp == 177 || interp == 179) && nc == 4) {
+        double d = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3]; float sg = 1.0f; if (d < 0) { d = -d; sg = -1.0f; }
+        double s0, s1;
+        if (d > 0.9995) { s0 = 1 - u; s1 = u * sg; }
+        else { double th = M3_ACOS(d), sn = M3_SIN(th); s0 = M3_SIN((1 - u) * th) / sn; s1 = M3_SIN(u * th) / sn * sg; }
+        double l = 0;
+        for (int k = 0; k < 4; k++) { out[k] = (float)(s0 * p[k] + s1 * q[k]); l += out[k] * out[k]; }
+        l = M3_SQRT(l);
+        if (l > 0) for (int k = 0; k < 4; k++) out[k] = (float)(out[k] / l);
+        return;
+    }
+    for (int k = 0; k < nc; k++) out[k] = p[k] + (q[k] - p[k]) * u;
+}
+static void g_kfs(const int32_t *times, const float *vals, float *out, int nc, int interp, int repeat, int duration, int a, int b, float t) {
+    if (repeat == 193) { t = fmodf(t, (float)duration); if (t < 0) t += duration; } else { if (t < 0) t = 0; if (t > duration) t = (float)duration; }
+    if (t <= times[a]) {
+        if (repeat == 193 && times[a] > 0 && b > a) { float span = (float)(duration - times[b] + times[a]); float u = span > 0 ? (t + duration - times[b]) / span : 0.0f; g_kmix(vals + b * nc, vals + a * nc, u, out, nc, interp); return; }
+        memcpy(out, vals + a * nc, nc * sizeof(float)); return;
+    }
+    if (t >= times[b]) {
+        if (repeat == 193 && b > a) { float span = (float)(duration - times[b] + times[a]); float u = span > 0 ? (t - times[b]) / span : 0.0f; g_kmix(vals + b * nc, vals + a * nc, u, out, nc, interp); return; }
+        memcpy(out, vals + b * nc, nc * sizeof(float)); return;
+    }
+    int i = a; while (i + 1 < b && times[i + 1] <= t) i++;
+    int dt = times[i + 1] - times[i]; float u = dt > 0 ? (t - times[i]) / dt : 0.0f;
+    if (interp == 180) { memcpy(out, vals + i * nc, nc * sizeof(float)); return; }
+    g_kmix(vals + i * nc, vals + (i + 1) * nc, u, out, nc, interp);
+}
+#ifndef G_HOST
+#define FARR(r) ((float *)(OW(r) + 2))
+static void n3_mul(slot_t *a) { g_mul(FARR(a[0]), FARR(a[1])); }
+static void n3_aff(slot_t *a) { g_aff(FARR(a[0]), FARR(a[1])); }
+static void n3_transl(slot_t *a) { g_transl(FARR(a[0]), b2f(a[1]), b2f(a[2]), b2f(a[3])); }
+static void n3_scale(slot_t *a) { g_scale(FARR(a[0]), b2f(a[1]), b2f(a[2]), b2f(a[3])); }
+static void n3_rot(slot_t *a) { a[0] = g_rot(FARR(a[0]), b2f(a[1]), b2f(a[2]), b2f(a[3]), b2f(a[4])); }
+static void n3_kfs(slot_t *a) { g_kfs((const int32_t *)(OW(a[0]) + 2), FARR(a[1]), FARR(a[2]), a[3], a[4], a[5], a[6], a[7], a[8], b2f(a[9])); }
+#endif
+
 struct { const char *key; native_fn fn; } m3g_natives[] = {
+    { "javax/microedition/m3g/N3.mul([F[F)V", n3_mul },
+    { "javax/microedition/m3g/N3.aff([F[F)V", n3_aff },
+    { "javax/microedition/m3g/N3.transl([FFFF)V", n3_transl },
+    { "javax/microedition/m3g/N3.scale([FFFF)V", n3_scale },
+    { "javax/microedition/m3g/N3.rot([FFFFF)I", n3_rot },
+    { "javax/microedition/m3g/N3.kfs([I[F[FIIIIIIF)V", n3_kfs },
     { "javax/microedition/m3g/Image2D.cv([S[B[BIIIIII)V", i2d_cv },
     { "com/nokia/mid/ui/DirectUtils$DG.dpx([B[B[IIIIIIII)V", m3d_dpx },
     { "com/nokia/mid/m3d/M3D.mulm([F[F)V", m3d_mulm },

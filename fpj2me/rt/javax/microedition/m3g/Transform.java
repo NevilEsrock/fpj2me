@@ -42,49 +42,13 @@ public class Transform {
         if (t == null) throw new NullPointerException();
         postMat(t.m);
     }
-    private float[] sw;
     /** post-multiply by an affine matrix b (last row 0 0 0 1); this must be affine too */
-    void postAff(float[] b) {
-        float[] o = sw; if (o == null || o == b) o = new float[16];
-        float[] a = m;
-        float b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5], b6 = b[6], b7 = b[7], b8 = b[8], b9 = b[9], b10 = b[10], b11 = b[11];
-        for (int i = 0; i < 12; i += 4) {
-            float a0 = a[i], a1 = a[i + 1], a2 = a[i + 2];
-            o[i] = a0 * b0 + a1 * b4 + a2 * b8;
-            o[i + 1] = a0 * b1 + a1 * b5 + a2 * b9;
-            o[i + 2] = a0 * b2 + a1 * b6 + a2 * b10;
-            o[i + 3] = a0 * b3 + a1 * b7 + a2 * b11 + a[i + 3];
-        }
-        o[12] = a[12]; o[13] = a[13]; o[14] = a[14]; o[15] = a[15];
-        sw = a; m = o;
-    }
-    void postMat(float[] b) {
-        float[] o = sw; if (o == null || o == b) o = new float[16];
-        float[] a = m;
-        for (int i = 0; i < 16; i += 4) {
-            float a0 = a[i], a1 = a[i + 1], a2 = a[i + 2], a3 = a[i + 3];
-            o[i] = a0 * b[0] + a1 * b[4] + a2 * b[8] + a3 * b[12];
-            o[i + 1] = a0 * b[1] + a1 * b[5] + a2 * b[9] + a3 * b[13];
-            o[i + 2] = a0 * b[2] + a1 * b[6] + a2 * b[10] + a3 * b[14];
-            o[i + 3] = a0 * b[3] + a1 * b[7] + a2 * b[11] + a3 * b[15];
-        }
-        sw = a; m = o;
-    }
-    public void postScale(float sx, float sy, float sz) {
-        for (int i = 0; i < 4; i++) { m[i * 4] *= sx; m[i * 4 + 1] *= sy; m[i * 4 + 2] *= sz; }
-    }
-    public void postTranslate(float tx, float ty, float tz) {
-        for (int i = 0; i < 4; i++) m[i * 4 + 3] += m[i * 4] * tx + m[i * 4 + 1] * ty + m[i * 4 + 2] * tz;
-    }
+    void postAff(float[] b) { N3.aff(m, b); }
+    void postMat(float[] b) { N3.mul(m, b); }
+    public void postScale(float sx, float sy, float sz) { N3.scale(m, sx, sy, sz); }
+    public void postTranslate(float tx, float ty, float tz) { N3.transl(m, tx, ty, tz); }
     public void postRotate(float angle, float ax, float ay, float az) {
-        double l = Math.sqrt((double) (ax * ax + ay * ay + az * az));
-        if (l == 0.0) { if (angle == 0f) return; throw new IllegalArgumentException(); }
-        double r = angle * 3.14159265358979 / 180.0, c = Math.cos(r), s = Math.sin(r), x = ax / l, y = ay / l, z = az / l, t = 1.0 - c;
-        float[] R = new float[16];
-        R[0] = (float) (t * x * x + c); R[1] = (float) (t * x * y - s * z); R[2] = (float) (t * x * z + s * y);
-        R[4] = (float) (t * x * y + s * z); R[5] = (float) (t * y * y + c); R[6] = (float) (t * y * z - s * x);
-        R[8] = (float) (t * x * z - s * y); R[9] = (float) (t * y * z + s * x); R[10] = (float) (t * z * z + c); R[15] = 1f;
-        Transform T = new Transform(); T.m = R; postMultiply(T);
+        if (N3.rot(m, angle, ax, ay, az) != 0) { if (angle == 0f) return; throw new IllegalArgumentException(); }
     }
     public void postRotateQuat(float qx, float qy, float qz, float qw) {
         double l = Math.sqrt((double) (qx * qx + qy * qy + qz * qz + qw * qw));
