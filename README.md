@@ -1,13 +1,13 @@
 # fpj2me
 
 A J2ME virtual machine, for Unisoc/Spreadtrum SC6531E feature phones
-, made possible using the [FPDoom](https://github.com/ilyakurdyukov/fpdoom) project.
+, made utilizing the [FPDoom](https://github.com/ilyakurdyukov/fpdoom) project.
 
 ## Contents
 
 | Folder | What it is |
 |---|---|
-| `fpj2me/` | This is a J2ME VM which comes with Jazelle hardware assist on supported devices. |
+| `fpj2me/` | This is a J2ME VM which comes with Jazelle hardware assist for supported devices. |
 | `fpfm/` | File manager with text editing, checksum verification, limited multimedia capabilities etc. |
 | `fpdoom/` | Platform code from FPDoom project which provides the start-up, LCD/keypad/SD/USB drivers, FAT, libc subset |
 | `toolchain/` | Headers and compiler runtime needed by the clang ARMv5 build |
@@ -15,11 +15,11 @@ A J2ME virtual machine, for Unisoc/Spreadtrum SC6531E feature phones
 ## fpj2me features
 
 - Bytecode interpreter in C; mark-and-sweep GC; optional swap file for picture data.
-- Jazelle assist: these SC6531 chips comes with ARM926EJ-S CPU (here J basically stands for Jazelle), which means these devices are capable of running java bytecode in hardware resulting in better performance.
+- Jazelle assist: SC6531 chips comes with ARM926EJ-S CPU (J stands for Jazelle), which means these devices are capable of running java bytecode in hardware resulting in better performance.
 - CLDC 1.1 / MIDP 2.0 runtime in Java: collections, strings, `java.io`, record stores, threads, timers.
 - LCDUI (Canvas, Graphics, Image, Font, Form, List, Alert, TextBox, GameCanvas) with keypad mapping.
 - JSR-184 (M3G) with a fixed-point software rasterizer: perspective-correct textures, depth buffer, fog, blending, lighting, morphing, keyframe animation, `.m3g` loading.
-- Various configurable options such as screen scaling and rotation, frame limiter, configurable game screen size (documented in the config file `fpbin/fpjvm.cfg`).
+- Various configurable options such as screen scaling and rotation, frame limiter, configurable midlet screen size (documented in the config file `fpbin/fpjvm.cfg`).
 
 Not implemented: SkinnedMesh, Micro3D and other vendor 3D APIs; the media and io packages are stand-ins (no sound output, no networking).
 Compatibility notes live on the wiki.
@@ -27,7 +27,7 @@ Compatibility notes live on the wiki.
 ## How to run
 
 The device must be supported in [FPDoom](https://github.com/ilyakurdyukov/fpdoom) platform. Running this is the same way how any binaries are loaded, by the usual USB or SD boot methods, as mentioned in FPDoom project. 
-If you are new to this, it is recommended to go through the FPDoom project first. Supported phones and the platform's general behaviour are documented there.
+If you are new to this, it is recommended to go through the FPDoom project first. Supporting new devices, docs on supported phones and instructions about using the platform tools are documented there.
 
 ## Building
 
@@ -40,7 +40,7 @@ Experimentation on LCD command read/write hooks, this may get removed later if f
 
 ## Note
 
-- This project is built using claude, using sonnet 5.5 model.
+- This project is built using claude, using the sonnet 5.5 model.
 - Based on the test results on my device this SoC is capable of running J2ME games that demand low to medium compute power(in java phone terms) even with jazelle assist, the games with resolutions 240x320 and below is the recommended range and games with jar sizes close to 1MiB or more is usually heavy for this chip. Since there can be multiple device variants for same game, choose the one that works better, it's usually the low size ones. Although for testing, heavy games with 240x320 res was used and optimized the VM to somehow run them(gameplay was still choppy).
 - For floating point calculations although Floating emulation is supported in this software, the absence of FPU in these chips is a setback.
 - The recommended RAM size is 8MiB, although it will work on devices with 4MiB, just that the RAM consumption will vary and increase with larger games.
@@ -55,4 +55,4 @@ Experimentation on LCD command read/write hooks, this may get removed later if f
 
 ## Credits
 
-fpj2me project is based on many other works which can be seen in [Credits](CREDITS.md)
+fpj2me project is based on many other works which can be seen in [CREDITS.md](CREDITS.md)
