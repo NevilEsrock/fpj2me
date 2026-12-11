@@ -5,7 +5,8 @@ import javax.microedition.lcdui.M3GBridge;
 public final class Graphics3D {
     public static final int ANTIALIAS = 2, DITHER = 4, TRUE_COLOR = 8, OVERWRITE = 16, LIGHT = 0;
     static Graphics3D inst;
-    Graphics g; short[] pix, depth; int stride, ox, oy, cx0, cy0, cx1, cy1, vx, vy, vw, vh, tw, th; boolean depthOn, vpSet;
+    static final int LRD = N3.opt(0);   // speed option m3g_res_div (0 = off)
+    boolean lowres; Graphics g; short[] pix, depth; int stride, ox, oy, cx0, cy0, cx1, cy1, vx, vy, vw, vh, tw, th; boolean depthOn, vpSet;
     Camera cam; Transform camT = new Transform(), pv = new Transform(); boolean haveCam;
     float dnear = 0f, dfar = 1f;
     static final int[] cfg = new int[40]; static final float[] fl = new float[48];
@@ -20,10 +21,11 @@ public final class Graphics3D {
         ox = M3GBridge.tx(g); oy = M3GBridge.ty(g);
         cx0 = M3GBridge.clipX0(g); cy0 = M3GBridge.clipY0(g); cx1 = M3GBridge.clipX1(g); cy1 = M3GBridge.clipY1(g);
         depthOn = depthBuffer;
-        if (depthBuffer && (depth == null || depth.length != tw * th)) depth = new short[tw * th];
+        lowres = LRD > 1 && N3.lrbind(pix, stride, th, cx0, cy0, cx1, cy1) != 0;
+        if (depthBuffer) { int dl = lowres ? 1 : tw * th; if (depth == null || depth.length != dl) depth = new short[dl]; }
         if (!vpSet) { vx = 0; vy = 0; vw = cx1 - cx0; vh = cy1 - cy0; vx = cx0 - ox; vy = cy0 - oy; }
     }
-    public void releaseTarget() { g = null; pix = null; }
+    public void releaseTarget() { if (lowres) { N3.lrrelease(); lowres = false; } g = null; pix = null; }
     public Object getTarget() { return g; }
     public boolean hasDepthBuffer() { return depthOn; }
     public void setViewport(int x, int y, int w, int h) {

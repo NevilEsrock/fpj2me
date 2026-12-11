@@ -25,6 +25,12 @@ extern uint64_t plat_time_ms(void);
 static unsigned pf_pre, pf_vtx, pf_tri_loop, pf_raster, pf_rows_fast, pf_rows_gen, pf_clip, pf_clip_raster, pf_ntri, pf_nclip, pf_ntri_fast, pf_px_fast, pf_px_gen, pf_nvtx;
 static int pf_in_clip;
 #endif
+
+/* ---- speed options (all default off; set from fpjvm.cfg): they trade picture quality for speed ---- */
+int m3g_res_div = 0;     /* M3G: render at 1/N of the screen size, then enlarge (2..4) */
+int m3g_skip_tiny = 0;   /* M3G: skip triangles smaller than N pixels */
+int m3g_affine = 0;      /* M3G: 1 = affine texturing when w varies < 1/16, 2 = < 1/4, 3 = never perspective correct */
+int m3d_fixed = 0;       /* Nokia M3D (Munkiki...): integer per-triangle set-up instead of soft-float */
 static int C_fast;   /* per triangle: textured, opaque write, no depth, colour == texel (REPLACE or MODULATE by white) */
 static int C_wshift;      /* w (Q c) -> Q8 */
 
@@ -113,23 +119,91 @@ static void fill16(uint16_t *base, int stride, int x0, int y0, int x1, int y1, u
     if (x0 == 0 && x1 == stride) { fill_run(base + y0 * stride, stride * (y1 - y0), c, c2); return; }
     for (int y = y0; y < y1; y++) fill_run(base + y * stride + x0, x1 - x0, c, c2);
 }
+
+/* ---- low-resolution 3D (speed option m3g_res_div): 3D is drawn into a scratch buffer 1/N of the screen size and enlarged into the real target at releaseTarget ---- */
+static int lr_on, lr_init, lr_sw, lr_sh, lr_rstride, lr_rh, lr_bx0, lr_by0, lr_bx1, lr_by1;
+static px_t *lr_pix, *lr_rpix; static uint16_t *lr_dep;
+static void n3_opt(slot_t *a) { a[0] = a[0] == 0 ? m3g_res_div : 0; }
+/* a: pix, stride, height, clip x0 y0 x1 y1 of the target; returns 1 when the low-resolution mode is active for this bind */
+static void n3_lrbind(slot_t *a) {
+    int D = m3g_res_div; lr_on = 0; lr_init = 0;
+    px_t *rp = a[0] ? ARR16(a[0]) : NULL; int stride = a[1], h = a[2], x0 = a[3], y0 = a[4], x1 = a[5], y1 = a[6];
+    a[0] = 0;
+    if (D < 2 || D > 8 || !rp || stride <= 0 || h <= 0) return;
+    int sw = (stride + D - 1) / D, sh = (h + D - 1) / D;
+    if (sw != lr_sw || sh != lr_sh || !lr_pix) {
+        free(lr_pix); free(lr_dep); lr_pix = NULL; lr_dep = NULL; lr_sw = lr_sh = 0;
+        if (!plat_can_alloc((size_t)sw * sh * 4 + 4096)) return;
+        lr_pix = malloc((size_t)sw * sh * 2); lr_dep = malloc((size_t)sw * sh * 2);
+        if (!lr_pix || !lr_dep) { free(lr_pix); free(lr_dep); lr_pix = NULL; lr_dep = NULL; return; }
+        lr_sw = sw; lr_sh = sh;
+    }
+    if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > stride) x1 = stride; if (y1 > h) y1 = h;
+    if (x1 <= x0 || y1 <= y0) return;
+    lr_rpix = rp; lr_rstride = stride; lr_rh = h; lr_bx0 = x0; lr_by0 = y0; lr_bx1 = x1; lr_by1 = y1; lr_on = 1; a[0] = 1;
+}
+/* first drawing operation after the bind: take the picture that is already there (nearest sample of each NxN block) unless it will be overwritten */
+static void lr_ensure(int copy_old) {
+    if (lr_init) return;
+    lr_init = 1;
+    if (!copy_old) return;
+    int D = m3g_res_div;
+    for (int y = lr_by0 / D; y < (lr_by1 + D - 1) / D; y++) {
+        int ry = y * D + D / 2; if (ry >= lr_rh) ry = lr_rh - 1;
+        const px_t *src = lr_rpix + ry * lr_rstride; px_t *dst = lr_pix + y * lr_sw;
+        for (int x = lr_bx0 / D; x < (lr_bx1 + D - 1) / D; x++) { int rx = x * D + D / 2; if (rx >= lr_rstride) rx = lr_rstride - 1; dst[x] = src[rx]; }
+    }
+}
+static void n3_lrrelease(slot_t *a) {
+    (void)a;
+    if (!lr_on) return;
+    lr_on = 0;
+    if (!lr_init) return;
+    int D = m3g_res_div;
+    for (int y = lr_by0; y < lr_by1; y++) {
+        px_t *dst = lr_rpix + y * lr_rstride;
+        if (y > lr_by0 && y % D != 0) { memcpy(dst + lr_bx0, dst - lr_rstride + lr_bx0, (size_t)(lr_bx1 - lr_bx0) * sizeof(px_t)); continue; }
+        int sy = y / D; if (sy >= lr_sh) sy = lr_sh - 1;
+        const px_t *src = lr_pix + sy * lr_sw; int x = lr_bx0;
+        if (D == 2) {
+            if (x & 1) { dst[x] = src[x >> 1]; x++; }
+            for (; x + 1 < lr_bx1; x += 2) { uint32_t v = src[x >> 1]; *(uint32_t *)(dst + x) = v | (v << 16); }
+            if (x < lr_bx1) dst[x] = src[x >> 1];
+        } else {
+            for (; x < lr_bx1; x++) dst[x] = src[x / D];
+        }
+    }
+}
 static void n3_clear(slot_t *a) {
     cap_clear_rec(a);
     if (!a[0]) { vm_throw("java/lang/NullPointerException", NULL); return; }
     px_t *p = ARR16(a[0]); int stride = a[2], x0 = a[3], y0 = a[4], x1 = a[5], y1 = a[6], argb = a[7], cc = a[8], dc = a[9];
     px_t c = to565(argb);
+    uint16_t *dp = a[1] ? (uint16_t *)ARR16(a[1]) : NULL;
+    if (lr_on) {
+        int D = m3g_res_div;
+        lr_ensure(!(cc && x0 <= lr_bx0 && y0 <= lr_by0 && x1 >= lr_bx1 && y1 >= lr_by1));
+        p = lr_pix; dp = a[1] ? lr_dep : NULL; stride = lr_sw; x0 /= D; y0 /= D; x1 = (x1 + D - 1) / D; y1 = (y1 + D - 1) / D;
+    }
     if (cc) fill16(p, stride, x0, y0, x1, y1, c);
-    if (dc && a[1]) fill16((uint16_t *)ARR16(a[1]), stride, x0, y0, x1, y1, 0xffff);
+    if (dc && dp) fill16(dp, stride, x0, y0, x1, y1, 0xffff);
 }
 static void n3_bg(slot_t *a) {
     if (!a[0] || !a[10]) return;
     px_t *p = ARR16(a[0]); int stride = a[1], x0 = a[2], y0 = a[3], x1 = a[4], y1 = a[5], vx = a[6], vy = a[7];
     px_t *ip = ARR16(a[10]); uint8_t *ia = a[11] ? ARR8(a[11]) : NULL; int iw = a[12], ih = a[13], cx = a[14], cy = a[15], cw = a[16], ch = a[17], rx = a[18], ry = a[19];
     (void)cw; (void)ch;
-    for (int y = y0; y < y1; y++) {
-        int sy = y - vy + cy; if (ry) { sy %= ih; if (sy < 0) sy += ih; } else if (sy < 0 || sy >= ih) continue;
-        for (int x = x0; x < x1; x++) {
-            int sx = x - vx + cx; if (rx) { sx %= iw; if (sx < 0) sx += iw; } else if (sx < 0 || sx >= iw) continue;
+    int D = 1, xs0 = x0, ys0 = y0, xs1 = x1, ys1 = y1;
+    if (lr_on) {
+        D = m3g_res_div; lr_ensure(1);
+        p = lr_pix; stride = lr_sw; xs0 = x0 / D; ys0 = y0 / D; xs1 = (x1 + D - 1) / D; ys1 = (y1 + D - 1) / D;
+    }
+    for (int y = ys0; y < ys1; y++) {
+        int ay = D > 1 ? y * D + D / 2 : y; if (ay >= y1) ay = y1 - 1; if (ay < y0) ay = y0;
+        int sy = ay - vy + cy; if (ry) { sy %= ih; if (sy < 0) sy += ih; } else if (sy < 0 || sy >= ih) continue;
+        for (int x = xs0; x < xs1; x++) {
+            int ax = D > 1 ? x * D + D / 2 : x; if (ax >= x1) ax = x1 - 1; if (ax < x0) ax = x0;
+            int sx = ax - vx + cx; if (rx) { sx %= iw; if (sx < 0) sx += iw; } else if (sx < 0 || sx >= iw) continue;
             int o = sy * iw + sx; if (ia && ia[o] < 128) continue;
             p[y * stride + x] = ip[o];
         }
@@ -502,7 +576,19 @@ static inline int64_t qdiv22(int32_t wmin, int32_t w) {
 static void raster_body(const PV *p0, const PV *p1, const PV *p2);
 static void raster_impl(const PV *p0, const PV *p1, const PV *p2) {
     const int ps = C_persp;
-    if (ps) { int32_t mn = p0->w8, mx = mn; if (p1->w8 < mn) mn = p1->w8; if (p1->w8 > mx) mx = p1->w8; if (p2->w8 < mn) mn = p2->w8; if (p2->w8 > mx) mx = p2->w8; if (((int64_t)(mx - mn) << 10) <= mn) C_persp = 0; }   /* parallel / near-constant w: affine is exact enough */
+    if (m3g_skip_tiny) {   /* speed option: triangles smaller than m3g_skip_tiny pixels are dropped (2 * area in 1/256 px^2) */
+        int64_t cr = (int64_t)(p1->sx - p0->sx) * (p2->sy - p0->sy) - (int64_t)(p2->sx - p0->sx) * (p1->sy - p0->sy);
+        if (cr < 0) cr = -cr;
+        if (cr < (int64_t)m3g_skip_tiny * 512) return;
+    }
+    if (ps) {
+        if (m3g_affine >= 3) C_persp = 0;   /* speed option: never perspective correct */
+        else {
+            int sh = m3g_affine == 0 ? 10 : m3g_affine == 1 ? 4 : 2;   /* options 1/2: affine when w varies by less than 1/16 / 1/4 */
+            int32_t mn = p0->w8, mx = mn; if (p1->w8 < mn) mn = p1->w8; if (p1->w8 > mx) mx = p1->w8; if (p2->w8 < mn) mn = p2->w8; if (p2->w8 > mx) mx = p2->w8;
+            if (((int64_t)(mx - mn) << sh) <= mn) C_persp = 0;   /* parallel / near-constant w: affine is exact enough */
+        }
+    }
     raster_body(p0, p1, p2);
     C_persp = ps;
 }
@@ -736,6 +822,13 @@ static void n3_render_body(slot_t *a) {
     int32_t *cfg = ARR32(a[2]); int32_t *fl = ARR32(a[3]);
     C_pix = ARR16(a[0]); C_depth = a[1] ? (uint16_t *)ARR16(a[1]) : NULL;
     C_stride = cfg[0]; C_cx0 = cfg[1]; C_cy0 = cfg[2]; C_cx1 = cfg[3]; C_cy1 = cfg[4]; C_vx = cfg[5]; C_vy = cfg[6]; C_vw = cfg[7]; C_vh = cfg[8];
+    if (lr_on) {   /* low-resolution option: same call, drawn into the scratch buffer with everything divided by N */
+        int D = m3g_res_div; lr_ensure(1);
+        C_pix = lr_pix; C_depth = a[1] ? lr_dep : NULL; C_stride = lr_sw;
+        C_cx0 = cfg[1] / D; C_cy0 = cfg[2] / D; C_cx1 = (cfg[3] + D - 1) / D; C_cy1 = (cfg[4] + D - 1) / D;
+        C_vx = cfg[5] >= 0 ? cfg[5] / D : -((-cfg[5] + D - 1) / D); C_vy = cfg[6] >= 0 ? cfg[6] / D : -((-cfg[6] + D - 1) / D);
+        C_vw = (cfg[7] + D / 2) / D; if (C_vw < 1) C_vw = 1; C_vh = (cfg[8] + D / 2) / D; if (C_vh < 1) C_vh = 1;
+    }
     int nv = cfg[9], npc = cfg[10], ncc = cfg[11], ntc = cfg[12];
     C_blend = cfg[13]; C_athr = cfg[14]; C_ztest = cfg[15]; C_zwrite = cfg[16]; C_cwrite = cfg[17]; C_cull = cfg[18]; C_wind = cfg[19]; C_persp = cfg[20];
     C_func = cfg[21]; C_tw = cfg[22]; C_th = cfg[23]; C_wrapS = cfg[24]; C_wrapT = cfg[25]; int defc = cfg[26]; C_dn = cfg[27]; C_df = cfg[28]; C_bcol = cfg[29];
@@ -1038,7 +1131,8 @@ unsigned m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr, m3d_st_rej;
 #else
 #define STAT(x)
 #endif
-typedef struct { float sx, sy, sz, iw, u, v; int32_t Z, IW, U, V; int ex; } m3dp;
+typedef struct { float sx, sy, sz, iw, u, v; int32_t Z, IW, U, V; int ex; int32_t fx, fy; } m3dp;
+static inline int32_t m3d_q8(float v) { if (v > 6.0e4f) v = 6.0e4f; else if (v < -6.0e4f) v = -6.0e4f; return (int32_t)(v * 256.0f); }
 /* screen-space position of a vertex (clip-space float bits v[0..3]); shared by every triangle that uses the vertex */
 static void m3d_proj(const float *p, int h, int vx, int vy, int vw, int vh, m3dp *o) {
     float ww = p[3]; if (ww <= 0.0001f) ww = 0.0001f;
@@ -1046,6 +1140,7 @@ static void m3d_proj(const float *p, int h, int vx, int vy, int vw, int vh, m3dp
     o->sx = vx + (p[0] * iw * 0.5f + 0.5f) * vw;
     o->sy = h - (vy + (p[1] * iw * 0.5f + 0.5f) * vh);
     o->sz = p[2] * iw; o->u = p[4]; o->v = p[5]; o->ex = 0;
+    if (m3d_fixed) { o->fx = m3d_q8(o->sx); o->fy = m3d_q8(o->sy); }
 }
 /* integer depth and texture set-up values, computed only for vertices of triangles that survive culling */
 static void m3d_proj_ex(m3dp *o, int useTex) {
@@ -1056,29 +1151,52 @@ static void m3d_proj_ex(m3dp *o, int useTex) {
 static void m3d_tri(int32_t *col, int32_t *dep, int w, int h, m3dp *P0, m3dp *P1, m3dp *P2, int fl, int32_t *tex, int tw, int th, uint32_t base, int vx, int vy, int vw, int vh) {
     int cull = fl & 1, cullBack = fl & 2, useTex = (fl & 4) && tex, dtest = (fl & 8) && dep;
     m3dp *P[3] = { P0, P1, P2 };
-    float sx[3] = { P0->sx, P1->sx, P2->sx }, sy[3] = { P0->sy, P1->sy, P2->sy };
-    (void)vx; (void)vy; (void)vw; (void)vh;
-    float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
-    if (area == 0) return;
-    if (cull) { int front = area < 0; if (cullBack ? !front : front) return; }
-    float fminx = sx[0], fmaxx = sx[0], fminy = sy[0], fmaxy = sy[0];
-    for (int i = 1; i < 3; i++) { if (sx[i] < fminx) fminx = sx[i]; if (sx[i] > fmaxx) fmaxx = sx[i]; if (sy[i] < fminy) fminy = sy[i]; if (sy[i] > fmaxy) fmaxy = sy[i]; }
-    if (fmaxx < 0 || fmaxy < 0 || fminx > w || fminy > h) return;
-    int minx = fminx < 0 ? 0 : (int)fminx, maxx = fmaxx > w ? w : (int)fmaxx + 1, miny = fminy < 0 ? 0 : (int)fminy, maxy = fmaxy > h ? h : (int)fmaxy + 1;
-    if (maxx > w) maxx = w; if (maxy > h) maxy = h;
-    if (minx >= maxx || miny >= maxy) return;
-    STAT(m3d_st_tri++; m3d_st_bbox += (unsigned)((maxx - minx) * (maxy - miny)); if (useTex) m3d_st_tex++;)
-    /* w0 = A0*px + B0*py + C0 (and w1), from the edge functions */
-    float inv = 1.0f / area;
-    float A0, B0, C0, A1, B1, C1;
-    A0 = (sy[1] - sy[2]) * inv; B0 = (sx[2] - sx[1]) * inv; C0 = (sx[1] * sy[2] - sx[2] * sy[1]) * inv;
-    A1 = (sy[2] - sy[0]) * inv; B1 = (sx[0] - sx[2]) * inv; C1 = (sx[2] * sy[0] - sx[0] * sy[2]) * inv;
-    float lim = 1.0e5f;
-    if (A0 > lim || A0 < -lim || B0 > lim || B0 < -lim || A1 > lim || A1 < -lim || B1 > lim || B1 < -lim || C0 > lim * 100 || C0 < -lim * 100 || C1 > lim * 100 || C1 < -lim * 100) return;
-    const float K = 1073741824.0f;   /* 2^30 */
-    int64_t dA0 = (int64_t)(A0 * K), dB0 = (int64_t)(B0 * K), dA1 = (int64_t)(A1 * K), dB1 = (int64_t)(B1 * K);
-    int64_t c0 = (int64_t)(((double)C0 + (double)A0 * (minx + 0.5) + (double)B0 * (miny + 0.5)) * K);
-    int64_t c1 = (int64_t)(((double)C1 + (double)A1 * (minx + 0.5) + (double)B1 * (miny + 0.5)) * K);
+    int minx, maxx, miny, maxy; int64_t dA0, dB0, dA1, dB1, c0, c1;
+    if (m3d_fixed) {
+        /* integer set-up: screen positions in Q8, barycentric steps in Q30 (same loop below) */
+        int64_t X0 = P0->fx, Y0 = P0->fy, X1 = P1->fx, Y1 = P1->fy, X2 = P2->fx, Y2 = P2->fy;
+        int64_t area = (X1 - X0) * (Y2 - Y0) - (X2 - X0) * (Y1 - Y0);
+        if (area == 0) return;
+        if (cull) { int front = area < 0; if (cullBack ? !front : front) return; }
+        int64_t xmn = X0, xmx = X0, ymn = Y0, ymx = Y0;
+        if (X1 < xmn) xmn = X1; if (X1 > xmx) xmx = X1; if (X2 < xmn) xmn = X2; if (X2 > xmx) xmx = X2;
+        if (Y1 < ymn) ymn = Y1; if (Y1 > ymx) ymx = Y1; if (Y2 < ymn) ymn = Y2; if (Y2 > ymx) ymx = Y2;
+        if (xmx < 0 || ymx < 0 || xmn > ((int64_t)w << 8) || ymn > ((int64_t)h << 8)) return;
+        minx = xmn < 0 ? 0 : (int)(xmn >> 8); maxx = xmx > ((int64_t)w << 8) ? w : (int)(xmx >> 8) + 1; miny = ymn < 0 ? 0 : (int)(ymn >> 8); maxy = ymx > ((int64_t)h << 8) ? h : (int)(ymx >> 8) + 1;
+        if (maxx > w) maxx = w; if (maxy > h) maxy = h;
+        if (minx >= maxx || miny >= maxy) return;
+        STAT(m3d_st_tri++; m3d_st_bbox += (unsigned)((maxx - minx) * (maxy - miny)); if (useTex) m3d_st_tex++;)
+        dA0 = ((Y1 - Y2) << 38) / area; dB0 = ((X2 - X1) << 38) / area; dA1 = ((Y2 - Y0) << 38) / area; dB1 = ((X0 - X2) << 38) / area;
+        const int64_t lq = (int64_t)1 << 36;
+        if (dA0 > lq || dA0 < -lq || dB0 > lq || dB0 < -lq || dA1 > lq || dA1 < -lq || dB1 > lq || dB1 < -lq) return;
+        int64_t px8 = ((int64_t)minx << 8) + 128, py8 = ((int64_t)miny << 8) + 128;
+        c0 = (dA0 * (px8 - X2) + dB0 * (py8 - Y2)) >> 8;
+        c1 = (dA1 * (px8 - X2) + dB1 * (py8 - Y2)) >> 8;
+    } else {
+        float sx[3] = { P0->sx, P1->sx, P2->sx }, sy[3] = { P0->sy, P1->sy, P2->sy };
+        (void)vx; (void)vy; (void)vw; (void)vh;
+        float area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+        if (area == 0) return;
+        if (cull) { int front = area < 0; if (cullBack ? !front : front) return; }
+        float fminx = sx[0], fmaxx = sx[0], fminy = sy[0], fmaxy = sy[0];
+        for (int i = 1; i < 3; i++) { if (sx[i] < fminx) fminx = sx[i]; if (sx[i] > fmaxx) fmaxx = sx[i]; if (sy[i] < fminy) fminy = sy[i]; if (sy[i] > fmaxy) fmaxy = sy[i]; }
+        if (fmaxx < 0 || fmaxy < 0 || fminx > w || fminy > h) return;
+        minx = fminx < 0 ? 0 : (int)fminx; maxx = fmaxx > w ? w : (int)fmaxx + 1; miny = fminy < 0 ? 0 : (int)fminy; maxy = fmaxy > h ? h : (int)fmaxy + 1;
+        if (maxx > w) maxx = w; if (maxy > h) maxy = h;
+        if (minx >= maxx || miny >= maxy) return;
+        STAT(m3d_st_tri++; m3d_st_bbox += (unsigned)((maxx - minx) * (maxy - miny)); if (useTex) m3d_st_tex++;)
+        /* w0 = A0*px + B0*py + C0 (and w1), from the edge functions */
+        float inv = 1.0f / area;
+        float A0, B0, C0, A1, B1, C1;
+        A0 = (sy[1] - sy[2]) * inv; B0 = (sx[2] - sx[1]) * inv; C0 = (sx[1] * sy[2] - sx[2] * sy[1]) * inv;
+        A1 = (sy[2] - sy[0]) * inv; B1 = (sx[0] - sx[2]) * inv; C1 = (sx[2] * sy[0] - sx[0] * sy[2]) * inv;
+        float lim = 1.0e5f;
+        if (A0 > lim || A0 < -lim || B0 > lim || B0 < -lim || A1 > lim || A1 < -lim || B1 > lim || B1 < -lim || C0 > lim * 100 || C0 < -lim * 100 || C1 > lim * 100 || C1 < -lim * 100) return;
+        const float K = 1073741824.0f;   /* 2^30 */
+        dA0 = (int64_t)(A0 * K); dB0 = (int64_t)(B0 * K); dA1 = (int64_t)(A1 * K); dB1 = (int64_t)(B1 * K);
+        c0 = (int64_t)(((double)C0 + (double)A0 * (minx + 0.5) + (double)B0 * (miny + 0.5)) * K);
+        c1 = (int64_t)(((double)C1 + (double)A1 * (minx + 0.5) + (double)B1 * (miny + 0.5)) * K);
+    }
     int64_t one = 1LL << 30;
     for (int i = 0; i < 3; i++) if (P[i]->ex < (useTex ? 2 : 1)) m3d_proj_ex(P[i], useTex);
     int32_t Z[3] = { P0->Z, P1->Z, P2->Z }, IW[3] = { P0->IW, P1->IW, P2->IW }, U[3] = { P0->U, P1->U, P2->U }, V[3] = { P0->V, P1->V, P2->V };
@@ -1441,6 +1559,9 @@ static void n3_kfs(slot_t *a) { g_kfs((const int32_t *)(OW(a[0]) + 2), FARR(a[1]
 #endif
 
 struct { const char *key; native_fn fn; } m3g_natives[] = {
+    { "javax/microedition/m3g/N3.opt(I)I", n3_opt },
+    { "javax/microedition/m3g/N3.lrbind([SIIIIII)I", n3_lrbind },
+    { "javax/microedition/m3g/N3.lrrelease()V", n3_lrrelease },
     { "javax/microedition/m3g/N3.mul([F[F)V", n3_mul },
     { "javax/microedition/m3g/N3.aff([F[F)V", n3_aff },
     { "javax/microedition/m3g/N3.transl([FFFF)V", n3_transl },

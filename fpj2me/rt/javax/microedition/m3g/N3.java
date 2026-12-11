@@ -1,5 +1,8 @@
 package javax.microedition.m3g;
 final class N3 {
+    static native int opt(int which);
+    static native int lrbind(short[] pix, int stride, int h, int cx0, int cy0, int cx1, int cy1);
+    static native void lrrelease();
     static native void mul(float[] a, float[] b);
     static native void aff(float[] a, float[] b);
     static native void transl(float[] m, float x, float y, float z);

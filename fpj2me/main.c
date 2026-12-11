@@ -144,9 +144,21 @@ static const char default_cfg[] =
 "# keys 1/3/7/9 = diagonal moves (UP+LEFT, UP+RIGHT, DOWN+LEFT, DOWN+RIGHT); 0 = keep them as number keys\n"
 "diagonal_keys = 0\n"
 "\n# Debug: 1 = pressing # saves the last drawn polygons to polydump.txt (in the data folder).\n"
-"dump_poly = 0\n";
+"dump_poly = 0\n"
+"\n# ---- Speed options (all off by default). Each one makes 3D faster by making it a little less exact. ----\n"
+"# 3D games (M3G, e.g. racing games): draw the 3D at 1/N of the screen size, then enlarge it. 0 or 1 = off, 2 = half size (about 3x faster\n"
+"# drawing, blocky picture), 3, 4 = smaller still. The 2D menus and text on top stay sharp.\n"
+"m3g_res_div = 0\n"
+"# 3D games (M3G): skip triangles smaller than N pixels (try 2 to 6). Far-away details may disappear.\n"
+"m3g_skip_tiny = 0\n"
+"# 3D games (M3G): cheaper textures. 1 = flat-looking textures are drawn without perspective correction (mild), 2 = more (textures start\n"
+"# to swim on big near polygons), 3 = never perspective correct. 0 = off.\n"
+"m3g_affine = 0\n"
+"# Old Nokia 3D games (com.nokia.mid.m3d, e.g. 96x65 3D): integer triangle set-up instead of floating point. Faster; polygon edges can\n"
+"# move by a fraction of a pixel. 0 = off, 1 = on.\n"
+"m3d_fixed = 0\n";
 
-extern int gfx_diag_keys, gfx_dump_poly;
+extern int gfx_diag_keys, gfx_dump_poly, m3g_res_div, m3g_skip_tiny, m3g_affine, m3d_fixed;
 static void set_str(char *d, size_t n, const char *s) {
 	size_t l = strlen(s);
 	if (l >= n) l = n - 1;
@@ -167,6 +179,10 @@ static void cfg_apply(const char *k, const char *v) {
 	else if (!strcmp(k, "data_folders")) cfg.data_folders = atoi(v);
 	else if (!strcmp(k, "diagonal_keys")) gfx_diag_keys = atoi(v);
 	else if (!strcmp(k, "dump_poly")) gfx_dump_poly = atoi(v);
+	else if (!strcmp(k, "m3g_res_div")) m3g_res_div = atoi(v);
+	else if (!strcmp(k, "m3g_skip_tiny")) m3g_skip_tiny = atoi(v);
+	else if (!strcmp(k, "m3g_affine")) m3g_affine = atoi(v);
+	else if (!strcmp(k, "m3d_fixed")) m3d_fixed = atoi(v);
 	else if (!strcmp(k, "draw_direction")) set_str(cfg.dir, sizeof cfg.dir, v);
 	else if (!strcmp(k, "draw_direction_keys")) set_str(cfg.dir_keys, sizeof cfg.dir_keys, v);
 	else if (!strcmp(k, "rotate") || !strcmp(k, "rotate_mode") || !strcmp(k, "rotate_keys")) (void)0;   /* old options, ignored */
@@ -195,7 +211,7 @@ static void cfg_load(const char *path) {
 	FILE *f = fopen(path, "rb");
 	char *buf, *p, *end; long n;
 	if (!f) { cfg_missing = 1; return; }
-	buf = malloc(4097); n = fread(buf, 1, 4096, f); fclose(f);
+	buf = malloc(8193); n = buf ? fread(buf, 1, 8192, f) : 0; fclose(f);
 	if (!buf) return;
 	buf[n] = 0;
 	for (p = buf; *p; p = end) {
