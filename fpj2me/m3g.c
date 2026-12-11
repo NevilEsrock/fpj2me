@@ -2,6 +2,7 @@
    Pipeline: vertices -> clip space (int64) -> frustum clip -> screen (x,y in 1/16 pixel) -> scan conversion with
    gradients (depth, colour, texture, optional perspective correction in 16-pixel chunks). */
 #include "vm.h"
+#include "fpmath.h"
 
 typedef uint16_t px_t;
 #define ARR16(r) ((px_t *)(OW(r) + 2))
@@ -30,7 +31,8 @@ static int pf_in_clip;
 int m3g_res_div = 0;     /* M3G: render at 1/N of the screen size, then enlarge (2..4) */
 int m3g_skip_tiny = 0;   /* M3G: skip triangles smaller than N pixels */
 int m3g_affine = 0;      /* M3G: 1 = affine texturing when w varies < 1/16, 2 = < 1/4, 3 = never perspective correct */
-int m3d_fixed = 0;       /* Nokia M3D (Munkiki...): integer per-triangle set-up instead of soft-float */
+int m3d_all_float = 0;   /* Nokia M3D: 1 = convert the game's 16.16 integers to float and do everything in float (accurate, slow without FPU); 0 = integer all the way */
+static int m3d_fixed;    /* set by the draw entry: 1 = integer triangle set-up */
 static int C_fast;   /* per triangle: textured, opaque write, no depth, colour == texel (REPLACE or MODULATE by white) */
 static int C_wshift;      /* w (Q c) -> Q8 */
 
@@ -1131,8 +1133,7 @@ unsigned m3d_st_tri, m3d_st_tex, m3d_st_bbox, m3d_st_in, m3d_st_wr, m3d_st_rej;
 #else
 #define STAT(x)
 #endif
-typedef struct { float sx, sy, sz, iw, u, v; int32_t Z, IW, U, V; int ex; int32_t fx, fy; } m3dp;
-static inline int32_t m3d_q8(float v) { if (v > 6.0e4f) v = 6.0e4f; else if (v < -6.0e4f) v = -6.0e4f; return (int32_t)(v * 256.0f); }
+typedef struct { float sx, sy, sz, iw, u, v; int32_t Z, IW, U, V; int ex; int32_t fx, fy; } m3dp;   /* fx, fy: Q8 position for the integer set-up */
 /* screen-space position of a vertex (clip-space float bits v[0..3]); shared by every triangle that uses the vertex */
 static void m3d_proj(const float *p, int h, int vx, int vy, int vw, int vh, m3dp *o) {
     float ww = p[3]; if (ww <= 0.0001f) ww = 0.0001f;
@@ -1140,7 +1141,6 @@ static void m3d_proj(const float *p, int h, int vx, int vy, int vw, int vh, m3dp
     o->sx = vx + (p[0] * iw * 0.5f + 0.5f) * vw;
     o->sy = h - (vy + (p[1] * iw * 0.5f + 0.5f) * vh);
     o->sz = p[2] * iw; o->u = p[4]; o->v = p[5]; o->ex = 0;
-    if (m3d_fixed) { o->fx = m3d_q8(o->sx); o->fy = m3d_q8(o->sy); }
 }
 /* integer depth and texture set-up values, computed only for vertices of triangles that survive culling */
 static void m3d_proj_ex(m3dp *o, int useTex) {
@@ -1331,6 +1331,7 @@ static int m3d_offscreen(const float *m, const int8_t *vp, int vlen, int vstep, 
 }
 
 static void m3d_drawtris_impl(slot_t *a) {
+    m3d_fixed = 0;
     if (!a[0] || !a[2] || !a[3] || !a[6] || !a[7]) return;
     int32_t *col = ARR32(a[0]), *dep = a[1] ? ARR32(a[1]) : NULL; const int32_t *c = ARR32(a[2]);
     const int8_t *vp = (const int8_t *)(OW(a[3]) + 2), *tp = a[4] ? (const int8_t *)(OW(a[4]) + 2) : NULL;
@@ -1397,21 +1398,159 @@ static void m3d_drawtris_impl(slot_t *a) {
     }
 }
 
+
+/* ================= Nokia M3D, integer pipeline (default): the game's 16.16 values stay integers from matrix to pixel ================= */
+static inline int32_t m3d_sat32(int64_t v) { return v > 2147483647LL ? 2147483647 : v < -2147483648LL ? (int32_t)-2147483648LL : (int32_t)v; }
+static inline int32_t m3d_qd(double v) { v *= 65536.0; return m3d_sat32((int64_t)(v < 0 ? v - 0.5 : v + 0.5)); }
+/* m = m * t, 16.16 column-major */
+static void m3d_imul_core(int32_t *m, const int32_t *t) {
+    int32_t r[16];
+    for (int c = 0; c < 4; c++) for (int rr = 0; rr < 4; rr++) {
+        int64_t s = (int64_t)m[rr] * t[c * 4] + (int64_t)m[4 + rr] * t[c * 4 + 1] + (int64_t)m[8 + rr] * t[c * 4 + 2] + (int64_t)m[12 + rr] * t[c * 4 + 3];
+        r[c * 4 + rr] = m3d_sat32((s + 0x8000) >> 16);
+    }
+    memcpy(m, r, sizeof r);
+}
+static void m3d_imul(slot_t *a) { if (a[0] && a[1]) m3d_imul_core(ARR32(a[0]), ARR32(a[1])); }
+static void m3d_itransl(slot_t *a) {
+    if (!a[0]) return;
+    int32_t *m = ARR32(a[0]); int64_t x = (int32_t)a[1], y = (int32_t)a[2], z = (int32_t)a[3];
+    for (int rr = 0; rr < 4; rr++) { int64_t s = (int64_t)m[rr] * x + (int64_t)m[4 + rr] * y + (int64_t)m[8 + rr] * z; m[12 + rr] = m3d_sat32((int64_t)m[12 + rr] + ((s + 0x8000) >> 16)); }
+}
+static void m3d_iscal(slot_t *a) {
+    if (!a[0]) return;
+    int32_t *m = ARR32(a[0]); int64_t t[3] = { (int32_t)a[1], (int32_t)a[2], (int32_t)a[3] };
+    for (int c = 0; c < 3; c++) for (int rr = 0; rr < 4; rr++) m[c * 4 + rr] = m3d_sat32(((int64_t)m[c * 4 + rr] * t[c] + 0x8000) >> 16);
+}
+static void m3d_irot(slot_t *a) {
+    if (!a[0]) return;
+    int32_t *m = ARR32(a[0]);
+    double ang = (double)(int32_t)a[1] / 65536.0 * 0.017453292519943295, x = (int32_t)a[2] / 65536.0, y = (int32_t)a[3] / 65536.0, z = (int32_t)a[4] / 65536.0;
+    double len = fp_sqrt(x * x + y * y + z * z); if (len == 0) return;
+    x /= len; y /= len; z /= len;
+    double c = fp_cos(ang), s = fp_sin(ang), k = 1 - c;
+    int32_t t[16] = { 0 };
+    t[0] = m3d_qd(x * x * k + c); t[1] = m3d_qd(y * x * k + z * s); t[2] = m3d_qd(z * x * k - y * s);
+    t[4] = m3d_qd(x * y * k - z * s); t[5] = m3d_qd(y * y * k + c); t[6] = m3d_qd(z * y * k + x * s);
+    t[8] = m3d_qd(x * z * k + y * s); t[9] = m3d_qd(y * z * k - x * s); t[10] = m3d_qd(z * z * k + c); t[15] = 65536;
+    m3d_imul_core(m, t);
+}
+static void m3d_ifrus(slot_t *a) {
+    if (!a[0]) return;
+    double l = (int32_t)a[1] / 65536.0, r = (int32_t)a[2] / 65536.0, b = (int32_t)a[3] / 65536.0, t = (int32_t)a[4] / 65536.0, n = (int32_t)a[5] / 65536.0, f = (int32_t)a[6] / 65536.0;
+    if (r == l || t == b || f == n) return;
+    int32_t q[16] = { 0 };
+    q[0] = m3d_qd(2 * n / (r - l)); q[5] = m3d_qd(2 * n / (t - b)); q[8] = m3d_qd((r + l) / (r - l)); q[9] = m3d_qd((t + b) / (t - b));
+    q[10] = m3d_qd(-(f + n) / (f - n)); q[11] = -65536; q[14] = m3d_qd(-2 * f * n / (f - n));
+    m3d_imul_core(ARR32(a[0]), q);
+}
+static void m3d_optf(slot_t *a) { a[0] = m3d_all_float; }
+
+typedef struct { int64_t p[6]; } m3dvi;    /* clip-space x y z w (Q32 >> sh) and texture u v (Q16) */
+/* screen set-up of one vertex in integers: see m3d_proj / m3d_proj_ex for the float original */
+static void m3d_proj_i(const int64_t *p, int sh, int h, int vx, int vy, int vw, int vh, int useTex, m3dp *o) {
+    int64_t w = p[3], wmin = 429496 >> sh; if (wmin < 1) wmin = 1; if (w < wmin) w = wmin;
+    uint64_t R = ((uint64_t)1 << 62) / (uint64_t)w;
+    int64_t nd[3];
+    for (int k = 0; k < 3; k++) {
+        int64_t v = p[k], av = v < 0 ? -v : v, q;
+        if (av >= w * 1024) q = (int64_t)1024 << 16; else q = (int64_t)mulhi62((uint64_t)av << 16, R);   /* beyond 1024 screen widths: clamp */
+        nd[k] = v < 0 ? -q : q;
+    }
+    int64_t fx = ((int64_t)vx << 8) + (((nd[0] + 65536) * vw) >> 9), fy = ((int64_t)(h - vy) << 8) - (((nd[1] + 65536) * vh) >> 9);
+    const int64_t lim = (int64_t)30000 << 8;
+    o->fx = (int32_t)(fx > lim ? lim : fx < -lim ? -lim : fx); o->fy = (int32_t)(fy > lim ? lim : fy < -lim ? -lim : fy);
+    int64_t z = (nd[2] * 1000000) >> 16; o->Z = z > 2000000000 ? 2000000000 : z < -2000000000 ? -2000000000 : (int32_t)z;
+    if (useTex) {
+        uint64_t iw = R >> (6 + sh); if (iw > ((uint64_t)100 << 24)) iw = (uint64_t)100 << 24;
+        o->IW = (int32_t)iw; o->U = m3d_sat32((p[4] * (int64_t)iw) >> 16); o->V = m3d_sat32((p[5] * (int64_t)iw) >> 16);
+    }
+    o->ex = useTex ? 2 : 1;
+}
+static void m3d_drawtris_i_impl(slot_t *a) {
+    m3d_fixed = 1;
+    if (!a[0] || !a[2] || !a[3] || !a[6] || !a[7]) return;
+    int32_t *col = ARR32(a[0]), *dep = a[1] ? ARR32(a[1]) : NULL; const int32_t *c = ARR32(a[2]);
+    const int8_t *vp = (const int8_t *)(OW(a[3]) + 2), *tp = a[4] ? (const int8_t *)(OW(a[4]) + 2) : NULL;
+    const uint8_t *ix = a[5] ? (const uint8_t *)(OW(a[5]) + 2) : NULL;
+    const int32_t *mv = ARR32(a[6]), *pr = ARR32(a[7]); int32_t *tex = a[8] ? ARR32(a[8]) : NULL;
+    int w = c[0], h = c[1], vSize = c[2], vstep = c[3], tstep = c[4], count = c[5], fl = c[6], first = c[14];
+    int useTex = (fl & 4) && tp && tex;
+    int vlen = ALEN(a[3]), tlen = a[4] ? ALEN(a[4]) : 0;
+    int norm = 1;   /* byte texture coordinates are raw (0/1 = the whole texture, as in GL); old-style 0..255 data is normalized */
+    if (useTex) { int big = 0; for (int q = 0; q < tlen; q++) { int v = tp[q]; if (v > 1 || v < -1) { big = 1; break; } } if (!big) norm = 0; }
+    int64_t M[16], mx = 0;
+    for (int cc = 0; cc < 4; cc++) for (int r = 0; r < 4; r++) {
+        int64_t s = 0; for (int k = 0; k < 4; k++) s += (int64_t)pr[k * 4 + r] * mv[cc * 4 + k];
+        M[cc * 4 + r] = s; if (s > mx) mx = s; if (-s > mx) mx = -s;
+    }
+    float mf[16]; for (int i = 0; i < 16; i++) mf[i] = (float)M[i] * 2.3283064365386963e-10f;
+    if (M3D_REJECT && m3d_offscreen(mf, vp, vlen, vstep, vSize, ix, first, count, w, h, c[10], c[11], c[12], c[13])) { STAT(m3d_st_rej++;) return; }
+    int sh = 0; while ((mx >> sh) > ((int64_t)1 << 35)) sh++;
+    int64_t Ms[16]; for (int i = 0; i < 16; i++) Ms[i] = M[i] >> sh;
+    static m3dvi cache[256]; static uint32_t stamp[256], gen; static m3dp pcache[256]; static uint32_t pstamp[256];
+    gen++;
+    for (int i = 0; i + 2 < count; i += 3) {
+        m3dvi tv[3]; int tid[3];
+        for (int k = 0; k < 3; k++) {
+            int id = ix ? ix[i + k] : first + i + k; tid[k] = id;
+            m3dvi *o = &tv[k];
+            if (id < 256 && stamp[id] == gen) { *o = cache[id]; }
+            else {
+                int p = id * vstep, q = id * tstep;
+                if (p + 1 >= vlen) return;
+                int64_t x = vp[p], y = vp[p + 1], z = vSize > 2 && p + 2 < vlen ? vp[p + 2] : 0;
+                for (int e = 0; e < 4; e++) o->p[e] = Ms[e] * x + Ms[4 + e] * y + Ms[8 + e] * z + Ms[12 + e];
+                if (useTex) {
+                    if (q + 1 >= tlen) return;
+                    o->p[4] = norm ? (int64_t)(((tp[q] & 255) << 16) / 255) : (int64_t)tp[q] << 16;
+                    o->p[5] = norm ? (int64_t)(((tp[q + 1] & 255) << 16) / 255) : (int64_t)tp[q + 1] << 16;
+                }
+                if (id < 256) { cache[id] = *o; stamp[id] = gen; }
+            }
+        }
+        int64_t d[3]; for (int k = 0; k < 3; k++) d[k] = tv[k].p[2] + tv[k].p[3];
+        if (d[0] <= 0 && d[1] <= 0 && d[2] <= 0) continue;
+        m3dvi out[4]; int n = 0; const int whole = d[0] > 0 && d[1] > 0 && d[2] > 0;
+        if (whole) { out[0] = tv[0]; out[1] = tv[1]; out[2] = tv[2]; n = 3; }
+        else for (int k = 0; k < 3; k++) {
+            int j = (k + 1) % 3;
+            if (d[k] > 0) out[n++] = tv[k];
+            if ((d[k] > 0) != (d[j] > 0)) { int64_t t = (d[k] << 16) / (d[k] - d[j]); for (int e = 0; e < 6; e++) out[n].p[e] = tv[k].p[e] + (((tv[j].p[e] - tv[k].p[e]) * t) >> 16); n++; }
+        }
+        for (int t = 0; t < n - 2; t++) {
+            const m3dvi *A = &out[0], *B = t == 0 ? &out[1] : &out[2], *C = t == 0 ? &out[2] : &out[3];
+            m3dp tmp[3], *pp[3]; const m3dvi *src[3] = { A, B, C };
+            for (int e = 0; e < 3; e++) {
+                int id = whole ? tid[e] : -1;
+                if (id >= 0 && id < 256) {
+                    if (pstamp[id] != gen) { m3d_proj_i(src[e]->p, sh, h, c[10], c[11], c[12], c[13], useTex, &pcache[id]); pstamp[id] = gen; }
+                    pp[e] = &pcache[id];
+                } else { m3d_proj_i(src[e]->p, sh, h, c[10], c[11], c[12], c[13], useTex, &tmp[e]); pp[e] = &tmp[e]; }
+            }
+            m3d_tri(col, dep, w, h, pp[0], pp[1], pp[2], fl, tex, c[7], c[8], (uint32_t)c[9], c[10], c[11], c[12], c[13]);
+        }
+    }
+}
+
 /* Nokia DirectGraphics.drawPixels(byte[]...) conversion to ARGB with flip/rotate (Java version: ~5000 bytecodes per call) */
 
 #ifdef JZ_PROF
 /* per-call timing by bounding-box pixel class, to separate per-call/triangle setup cost from per-pixel cost (fit offline) */
 unsigned m3d_bk[8][6];   /* calls, ms, tris, bbox px, inside px, drawn px */
 extern uint64_t plat_time_ms(void);
-static void m3d_drawtris(slot_t *a) {
+static void m3d_timed(slot_t *a, void (*f)(slot_t *)) {
     unsigned t0 = m3d_st_tri, b0 = m3d_st_bbox, i0 = m3d_st_in, w0 = m3d_st_wr; uint64_t T = plat_time_ms();
-    m3d_drawtris_impl(a);
+    f(a);
     unsigned ms = (unsigned)(plat_time_ms() - T), bb = m3d_st_bbox - b0;
     int k = bb == 0 ? 0 : bb < 300 ? 1 : bb < 1000 ? 2 : bb < 2500 ? 3 : bb < 5000 ? 4 : bb < 10000 ? 5 : 6;
     m3d_bk[k][0]++; m3d_bk[k][1] += ms; m3d_bk[k][2] += m3d_st_tri - t0; m3d_bk[k][3] += bb; m3d_bk[k][4] += m3d_st_in - i0; m3d_bk[k][5] += m3d_st_wr - w0;
 }
+static void m3d_drawtris(slot_t *a) { m3d_timed(a, m3d_drawtris_impl); }
+static void m3d_drawtrisi(slot_t *a) { m3d_timed(a, m3d_drawtris_i_impl); }
 #else
 #define m3d_drawtris m3d_drawtris_impl
+#define m3d_drawtrisi m3d_drawtris_i_impl
 #endif
 static void i2d_cv(slot_t *a) {
     if (!a[0] || !a[2]) return;
@@ -1570,6 +1709,13 @@ struct { const char *key; native_fn fn; } m3g_natives[] = {
     { "javax/microedition/m3g/N3.kfs([I[F[FIIIIIIF)V", n3_kfs },
     { "javax/microedition/m3g/Image2D.cv([S[B[BIIIIII)V", i2d_cv },
     { "com/nokia/mid/ui/DirectUtils$DG.dpx([B[B[IIIIIIII)V", m3d_dpx },
+    { "com/nokia/mid/m3d/M3D.optf()I", m3d_optf },
+    { "com/nokia/mid/m3d/M3D.imul([I[I)V", m3d_imul },
+    { "com/nokia/mid/m3d/M3D.itransl([IIII)V", m3d_itransl },
+    { "com/nokia/mid/m3d/M3D.iscal([IIII)V", m3d_iscal },
+    { "com/nokia/mid/m3d/M3D.irot([IIIII)V", m3d_irot },
+    { "com/nokia/mid/m3d/M3D.ifrus([IIIIIII)V", m3d_ifrus },
+    { "com/nokia/mid/m3d/M3D.drawtrisi([I[I[I[B[B[B[I[I[I)V", m3d_drawtrisi },
     { "com/nokia/mid/m3d/M3D.mulm([F[F)V", m3d_mulm },
     { "com/nokia/mid/m3d/M3D.transl([FFFF)V", m3d_transl },
     { "com/nokia/mid/m3d/M3D.scal([FFFF)V", m3d_scal },

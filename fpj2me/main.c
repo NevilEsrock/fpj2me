@@ -154,11 +154,12 @@ static const char default_cfg[] =
 "# 3D games (M3G): cheaper textures. 1 = flat-looking textures are drawn without perspective correction (mild), 2 = more (textures start\n"
 "# to swim on big near polygons), 3 = never perspective correct. 0 = off.\n"
 "m3g_affine = 0\n"
-"# Old Nokia 3D games (com.nokia.mid.m3d, e.g. 96x65 3D): integer triangle set-up instead of floating point. Faster; polygon edges can\n"
-"# move by a fraction of a pixel. 0 = off, 1 = on.\n"
-"m3d_fixed = 0\n";
+"# Old Nokia 3D games (com.nokia.mid.m3d, e.g. 96x65 3D): these games use 16.16 integers. By default they stay integers all the way\n"
+"# (fast, like the original phones; polygon edges can differ by a fraction of a pixel from float). 1 = convert everything to float\n"
+"# (more accurate; slow on phones without an FPU like the SC6531, fine on faster chips).\n"
+"m3d_all_float = 0\n";
 
-extern int gfx_diag_keys, gfx_dump_poly, m3g_res_div, m3g_skip_tiny, m3g_affine, m3d_fixed;
+extern int gfx_diag_keys, gfx_dump_poly, m3g_res_div, m3g_skip_tiny, m3g_affine, m3d_all_float;
 static void set_str(char *d, size_t n, const char *s) {
 	size_t l = strlen(s);
 	if (l >= n) l = n - 1;
@@ -182,7 +183,7 @@ static void cfg_apply(const char *k, const char *v) {
 	else if (!strcmp(k, "m3g_res_div")) m3g_res_div = atoi(v);
 	else if (!strcmp(k, "m3g_skip_tiny")) m3g_skip_tiny = atoi(v);
 	else if (!strcmp(k, "m3g_affine")) m3g_affine = atoi(v);
-	else if (!strcmp(k, "m3d_fixed")) m3d_fixed = atoi(v);
+	else if (!strcmp(k, "m3d_all_float")) m3d_all_float = atoi(v);
 	else if (!strcmp(k, "draw_direction")) set_str(cfg.dir, sizeof cfg.dir, v);
 	else if (!strcmp(k, "draw_direction_keys")) set_str(cfg.dir_keys, sizeof cfg.dir_keys, v);
 	else if (!strcmp(k, "rotate") || !strcmp(k, "rotate_mode") || !strcmp(k, "rotate_keys")) (void)0;   /* old options, ignored */
