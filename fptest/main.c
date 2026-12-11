@@ -10,6 +10,7 @@
 #include "sfc.h"
 #endif
 #include "efuse.h"
+#include "../fpj2me/fmadd.h"
 
 #define FAT_READ_SYS \
 	if (sdio_read_block(sector, buf)) break;
@@ -460,6 +461,68 @@ static void test_efuse(void) {
 	efuse_off();
 }
 
+
+/* float multiply-add: soft-float two-step vs double vs combined routines */
+#define FMN 1024
+static uint32_t fm_a[FMN], fm_b[FMN], fm_c[FMN], fm_r[5][FMN];
+typedef union { uint32_t u; float f; } fmu_t;
+
+static uint32_t fm_rng = 12345;
+static uint32_t fm_rnd(void) {
+	fm_rng ^= fm_rng << 13; fm_rng ^= fm_rng >> 17; fm_rng ^= fm_rng << 5;
+	return fm_rng;
+}
+static uint32_t fm_val(void) {
+	fmu_t x;
+	/* values like matrix entries / vertex coordinates: -1000.000 .. 1000.000 */
+	x.f = ((int)(fm_rnd() % 2000001) - 1000000) / 1000.0f;
+	return x.u;
+}
+
+static uint32_t fm_run(int v, uint32_t *out) {
+	unsigned i; fmu_t x, y, z, r; uint32_t acc = 0;
+	for (i = 0; i < FMN; i++) {
+		uint32_t a = fm_a[i], b = fm_b[i], c = fm_c[i];
+		switch (v) {
+		case 0: r.u = a ^ b ^ c; break;
+		case 1: x.u = a; y.u = b; z.u = c;
+			{ volatile float p = x.f * y.f; r.f = p + z.f; } break;
+		case 2: x.u = a; y.u = b; z.u = c;
+			r.f = (float)((double)x.f * (double)y.f + (double)z.f); break;
+		case 3: r.u = fm_madd(a, b, c); break;
+		default: r.u = fm_fma(a, b, c); break;
+		}
+		out[i] = r.u; acc += r.u;
+	}
+	return acc;
+}
+
+static void test_fmadd(void) {
+	static const char * const nm[5] = {
+		"loop only (no maths)", "single: a*b then +c (soft-float calls)",
+		"double: a*b+c, rounded once", "combined, same result as single",
+		"true fused (one rounding)" };
+	unsigned i, v, reps = 200, r;
+	uint32_t t0, t1, ms[5], acc = 0;
+	for (i = 0; i < FMN; i++) { fm_a[i] = fm_val(); fm_b[i] = fm_val(); fm_c[i] = fm_val(); }
+	printf("fmadd test: %u triples x %u passes\n", FMN, reps);
+	for (v = 0; v < 5; v++) {
+		t0 = sys_timer_ms();
+		for (r = 0; r < reps; r++) acc += fm_run(v, fm_r[v]);
+		t1 = sys_timer_ms();
+		ms[v] = t1 - t0;
+	}
+	for (v = 0; v < 5; v++) {
+		unsigned bad = 0, net = ms[v] > ms[0] ? ms[v] - ms[0] : 0;
+		unsigned long ns;
+		for (i = 0; i < FMN; i++) bad += fm_r[v][i] != fm_r[1][i];
+		ns = (unsigned long)net * 1000000UL / (FMN * reps / 1000) / 1000;
+		printf("%-42s %5u ms  %5lu ns/op  differs from single: %u of %u\n",
+			nm[v], ms[v], ns, bad, FMN);
+	}
+	printf("(check %08x)\n", acc);
+}
+
 int main(int argc, char **argv) {
 	int i;
 
@@ -484,6 +547,9 @@ int main(int argc, char **argv) {
 	while (argc > 1) {
 		if (!strcmp(argv[1], "display")) {
 			test_display();
+			argc -= 1; argv += 1;
+		} else if (!strcmp(argv[1], "fmadd")) {
+			test_fmadd();
 			argc -= 1; argv += 1;
 		} else if (!strcmp(argv[1], "keypad")) {
 			test_keypad();
