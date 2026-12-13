@@ -460,6 +460,91 @@ static void test_efuse(void) {
 	efuse_off();
 }
 
+
+/* FPU probe: is there a VFP/NEON unit, and how fast is it vs soft-float?
+   ARMv7 (T117 / Cortex-A7) only; the ARM926 (SC6531) has no VFP coprocessor. */
+#if UMS9117
+#define CPACR_VFP (0xFu << 20)
+static void test_fpu(void) {
+	uint32_t midr, cpacr0, cpacr1, fpsid, mvfr0, mvfr1, fpexc0;
+	__asm__ __volatile__("mrc p15, #0, %0, c0, c0, #0" : "=r"(midr));
+	printf("FPU probe: MIDR = 0x%08x\n", midr);
+	if ((midr >> 16 & 15) != 15) {
+		printf("FPU: pre-ARMv7 CPU, no VFP coprocessor\n");
+		return;
+	}
+	__asm__ __volatile__("mrc p15, #0, %0, c1, c0, #2" : "=r"(cpacr0));
+	__asm__ __volatile__(
+		"mcr p15, #0, %0, c1, c0, #2\n"
+		"isb\n" :: "r"(cpacr0 | CPACR_VFP));
+	__asm__ __volatile__("mrc p15, #0, %0, c1, c0, #2" : "=r"(cpacr1));
+	printf("CPACR: before = 0x%08x, after enabling cp10/cp11 = 0x%08x\n",
+		cpacr0, cpacr1);
+	if ((cpacr1 & CPACR_VFP) != CPACR_VFP) {
+		printf("FPU: cp10/cp11 enable bits do not stick -> NO FPU\n");
+		__asm__ __volatile__("mcr p15, #0, %0, c1, c0, #2\nisb\n" :: "r"(cpacr0));
+		return;
+	}
+	__asm__ __volatile__(
+		".fpu neon-vfpv4\n"
+		"vmrs %0, fpexc\n"
+		"vmrs %1, fpsid\n"
+		"mov r12, #0x40000000\n"
+		"vmsr fpexc, r12\n"
+		"vmrs %2, mvfr0\n"
+		"vmrs %3, mvfr1\n"
+		: "=r"(fpexc0), "=r"(fpsid), "=r"(mvfr0), "=r"(mvfr1) :: "r12");
+	printf("FPSID = 0x%08x, MVFR0 = 0x%08x, MVFR1 = 0x%08x, FPEXC(old) = 0x%08x\n",
+		fpsid, mvfr0, mvfr1, fpexc0);
+	printf("FPU: implementer 0x%02x, part 0x%02x, variant %u, rev %u\n",
+		fpsid >> 24, fpsid >> 4 & 0xff, fpsid >> 20 & 15, fpsid & 15);
+	printf("FPU: single-prec %u, double-prec %u, d-regs %s, divide %u, sqrt %u\n",
+		mvfr0 >> 4 & 15, mvfr0 >> 8 & 15,
+		(mvfr0 & 15) == 2 ? "32" : (mvfr0 & 15) == 1 ? "16" : "?",
+		mvfr0 >> 16 & 15, mvfr0 >> 20 & 15);
+	printf("FPU: fused multiply-add %u, NEON integer %u, NEON float %u\n",
+		mvfr1 >> 28, mvfr1 >> 12 & 15, mvfr1 >> 16 & 15);
+	{
+		/* speed: soft-float a*b+c vs hardware VFP, same kind of loop */
+		unsigned i, n_soft = 200000, n_hw = 4000000, it = n_hw / 4;
+		unsigned ops_soft = n_soft * 4; /* mul, add, mul, add per pass */
+		uint32_t t0, t1, ms_soft, ms_hw;
+		volatile float sa = 1.0001f, sb = 0.9999f, sc = 0.5f;
+		float a = sa, b = sb, c = sc, r = 0;
+		t0 = sys_timer_ms();
+		for (i = 0; i < n_soft; i++) { volatile float p = a * b; r = p + c; a = r * 0.001f + 1.0f; }
+		t1 = sys_timer_ms();
+		sa = r;
+		ms_soft = t1 - t0;
+		t0 = sys_timer_ms();
+		__asm__ __volatile__(
+			".fpu neon-vfpv4\n"
+			"vmov.f32 s0, #1.0\nvmov.f32 s1, #1.0\nvmov.f32 s2, #1.0\nvmov.f32 s3, #1.0\n"
+			"vmov.f32 s8, #0.5\nvmov.f32 s9, #0.5\n"
+			"1:\n"
+			"vmla.f32 s0, s8, s9\nvmla.f32 s1, s8, s9\n"
+			"vmla.f32 s2, s8, s9\nvmla.f32 s3, s8, s9\n"
+			"subs %0, %0, #1\nbne 1b\n"
+			: "+r"(it) :: "cc", "s0", "s1", "s2", "s3", "s8", "s9");
+		t1 = sys_timer_ms();
+		ms_hw = t1 - t0;
+		printf("soft-float: %u float ops in %u ms\n", ops_soft, ms_soft);
+		printf("hardware VFP: %u multiply-adds (vmla) in %u ms\n", n_hw, ms_hw);
+		if (ms_soft && ms_hw)
+			printf("per float op: soft %u ns, VFP %u ns (VFP loop is 4 independent chains)\n",
+				(unsigned)((unsigned long long)ms_soft * 1000000 / ops_soft),
+				(unsigned)((unsigned long long)ms_hw * 1000000 / n_hw));
+	}
+	__asm__ __volatile__(".fpu neon-vfpv4\nvmsr fpexc, %0\n" :: "r"(fpexc0));
+	__asm__ __volatile__("mcr p15, #0, %0, c1, c0, #2\nisb\n" :: "r"(cpacr0));
+}
+#else
+static void test_fpu(void) {
+	printf("FPU: ARM926 (SC6531) has no VFP coprocessor, floats are soft-float\n");
+	printf("(run this command on a UMS9117 / T117 build to probe for an FPU)\n");
+}
+#endif
+
 int main(int argc, char **argv) {
 	int i;
 
@@ -484,6 +569,9 @@ int main(int argc, char **argv) {
 	while (argc > 1) {
 		if (!strcmp(argv[1], "display")) {
 			test_display();
+			argc -= 1; argv += 1;
+		} else if (!strcmp(argv[1], "fpu")) {
+			test_fpu();
 			argc -= 1; argv += 1;
 		} else if (!strcmp(argv[1], "keypad")) {
 			test_keypad();
