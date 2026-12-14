@@ -1,0 +1,6 @@
+obj*/
+*.o
+*.bin
+*.class
+*.swp
+pack_reloc/pack_reloc

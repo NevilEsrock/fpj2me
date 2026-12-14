@@ -1,0 +1,23 @@
+# Config for running binaries from an SD card (fpbin/config.txt), read by the "fpmenu" launcher.
+# Comments begin with a hash sign.
+# The first non-empty line holds the arguments for the flat binary "fpbin/fpmain.bin":
+
+--bright 50 --charge 2
+
+# Variables begin with a dollar sign. $@ holds the first arguments; $@0 is $@ before rotation is added.
+$@0 = $@
+$@ = $@ --rotate 3
+
+# Menu colors (0xRRGGBB): bg text sel_bg sel_text
+# $_colors = 0x00003f 0x0000ff  0x3f0000 0xff0000
+
+# Menu items:  |Name| path/to/app.bin arg1 arg2 ...
+|=== Tools ===|
+|File manager| fpbin/fpfm.bin $@0 fpfm
+
+# J2ME: put .jar files in games/j2me on the card. Settings are in fpbin/fpjvm.cfg (created on first run).
+# Any setting can also be given per entry, e.g.  -midlet_resolution 176x220 -scale fit
+$jvm = fpbin/fpjvm.bin $@0 fpjvm
+|=== J2ME ===|
+|J2ME display test| $jvm -gfxtest
+|Example| $jvm -jar /games/j2me/example.jar
