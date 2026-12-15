@@ -1,0 +1,7 @@
+## Disclaimer
+
+- **Though the softwares or code provided here worked without any issues during testing on my device, this should be considered experimental, there's no warranty or guarantee given about the correct or safe working on the device. Therefore you have been warned. Use it at your own risk**
+- This project is a by-product resulted from a lot of experiments which means things can get fixed and may also break, and therefore little or major changes can occur any time.
+- This has been tested on only one device that I have, a HMD 130 Music. So I can't straight away confirm the compatibility with other devices supported in the FPDoom platform, please check it out for yourself.
+- Extensive testing and code refinment(by ai) based on test results, device responses, log data, observations, my suggestions etc was done in order to make sure that things runs properly and efficiently, yet this may not come on par with a code developed by an experienced programmer.
+- Although the use of jazelle hardware does assist in improving a game's performance, this doesn't mean every game will run fast, heavy 2D games and especially most 3D games will struggle. Games that use languages other than java has to go through the software interpreter which is why most 3D games end up hitting the CPU bottleneck, the jazelle hardware will execute only the java bytecode. The compute performance on SC6531 SoCs is much limited.
