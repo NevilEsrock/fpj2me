@@ -47,11 +47,7 @@ Experimentation on LCD command read/write hooks, this may get removed later if f
 
 ## Disclaimer
 
-- **Though the softwares or code provided here worked without any issues during testing on my device, this should be considered experimental, there's no warranty or guarantee given about the correct or safe working on the device. Therefore you have been warned. Use it at your own risk**
-- This has been tested on only one device that I have, a HMD 130 Music. So I can't straight away confirm the compatibility with other devices supported in the FPDoom platform, please check it out yourself.
-- Extensive testing and code refinment(by ai) based on test results, device responses, log data, observations etc was done in order to make sure that things runs properly and efficiently, yet this may not come on par with a code developed by an experienced programmer.
-- Although the use of jazelle hardware does assist in improving a game's performance, this doesn't mean every game will run fast, as many games mostly 3D ones use C language as well, jazelle will execute only the java bytecode. Plus the performance of the device is limited here.
-- Currently this is a project as a by-product of experimentation which is under work therefore little or major changes can occur any time.
+**Before using anything from this repository please go through the [DISCLAIMER](DISCLAIMER.md)**
 
 ## Credits
 
