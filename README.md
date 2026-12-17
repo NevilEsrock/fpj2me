@@ -39,12 +39,13 @@ Experimentation on LCD command read/write hooks, this may get removed later if f
 ## Note
 
 - This project is built using claude, using the sonnet 5.5 model.
-- Based on the test results on my device this SoC is capable of running J2ME games that demand low to medium compute power(in java phone terms) even with jazelle assist, the games with resolutions 240x320 and below is the recommended range and games with jar sizes close to 1MiB or more is usually heavy for this chip. Since there can be multiple device variants for same game, choose the one that works better, it's usually the low size ones. Although for testing, heavy games with 240x320 res was used and optimized the VM to somehow run them(gameplay was still choppy) so that less demanding games can work better.
+- Based on the test results on my device this SoC is capable of running midlets that demand low to medium compute power(in java phone terms) even with jazelle assist, the midlets with resolutions 240x320 and below is the recommended range and the ones with file sizes close to 1MiB or more is usually heavy for this chip. Since there can be multiple device variants for same game, choose the one that works better, it's usually the low size ones. Although for testing, heavy games with 240x320 res was used and optimized the VM to somehow run them(gameplay was still choppy) so that less demanding games can work better.
 - For floating point calculations soft-float is used in this software, this costs some extra cycles. Therefore heavy float games can run slower. The absence of FPU in these chips is a setback.
-- The recommended RAM size is 8MiB. Not that this won't work on devices with 4MiB, just that the RAM consumption will vary and increase with larger games
-- There is support for 3D games, it's under experimentation, please don't expect decent performance from most of the games and they can even be rendered broken.
+- The recommended RAM size is 8MiB. It doesn't mean that this won't work on devices with 4MiB, just the RAM consumption will vary and increase with larger games.
+- There is support for 3D games, it's under work, please don't expect decent performance from most of the games and they can even be rendered broken.
+- The compatibility rate obviously isn't 100%, I also can't give a percentage value on this as there are thousands of midlets. I've tested more number of popular ones as I could.
 - The swap feature should not be considered as replacement for RAM, access speeds were somewhere under 1MiB/s in my device, which is slow and can vary from device to device.
-- There's no sound support like in FPDoom, it would need similar workarounds as LCD detection. Adding the audio hardware driver of each devices into the code may increase the binary size by too much, but I can not tell that for sure. I've not looked into that part yet.
+- There's no sound support like in FPDoom, it would need similar workarounds as LCD detection. Adding the audio hardware driver of each devices into the code may increase the binary size by too much, but I can not tell that for sure. I've not looked into that part yet for now as it needs some reverse engineering and understanding on the working mechanism, but not impossible.
 
 ## Disclaimer
 
