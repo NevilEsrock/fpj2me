@@ -8,13 +8,13 @@ A J2ME virtual machine, for Unisoc/Spreadtrum SC6531E feature phones
 | Folder | What it is |
 |---|---|
 | `fpj2me/` | A J2ME VM which comes with Jazelle hardware assist for supported devices. |
-| `fpfm/` | File manager with text editing, checksum verification, limited multimedia capabilities etc. |
+| `fpfm/` | File manager with text editing capabilities. |
 | `fpdoom/` | Platform code from FPDoom project which provides the code for start-up, LCD, keypad, SD/USB methods, and many more |
 | `toolchain/` | Headers and compiler runtime needed by the clang ARMv5 build |
 
 ## fpj2me features
 
-- Jazelle assist: Detects the presence of jazelle hardware and utilizes them if present which results in running java bytecode in hardware resulting in improved performance.
+- Jazelle assist: Detects the presence of jazelle hardware and utilizes them if present which results in running the java bytecode in hardware resulting in improved performance.
 - Bytecode interpreter in C, mark-and-sweep GC.
 - CLDC 1.1 / MIDP 2.0 runtime in Java: collections, strings, `java.io`, record stores, threads, timers.
 - LCDUI (Canvas, Graphics, Image, Font, Form, List, Alert, TextBox, GameCanvas) with keypad mapping.
@@ -40,10 +40,11 @@ Experimentation on LCD command read/write hooks, this may get removed later if f
 
 - This project is built using claude, using the sonnet 5.5 model.
 - Based on the test results on my device this SoC is capable of running J2ME games that demand low to medium compute power(in java phone terms) even with jazelle assist, the games with resolutions 240x320 and below is the recommended range and games with jar sizes close to 1MiB or more is usually heavy for this chip. Since there can be multiple device variants for same game, choose the one that works better, it's usually the low size ones. Although for testing, heavy games with 240x320 res was used and optimized the VM to somehow run them(gameplay was still choppy) so that less demanding games can work better.
-- For floating point calculations soft-float is used in this software, this costs come extra cycles. Therefore heavy float games can run slower. The absence of FPU in these chips is a setback.
+- For floating point calculations soft-float is used in this software, this costs some extra cycles. Therefore heavy float games can run slower. The absence of FPU in these chips is a setback.
 - The recommended RAM size is 8MiB. Not that this won't work on devices with 4MiB, just that the RAM consumption will vary and increase with larger games
 - There is support for 3D games, it's under experimentation, please don't expect decent performance from most of the games and they can even be rendered broken.
 - The swap feature should not be considered as replacement for RAM, access speeds were somewhere under 1MiB/s in my device, which is slow and can vary from device to device.
+- There's no sound support like in FPDoom, it would need similar workarounds as LCD detection. Adding the audio hardware driver of each devices into the code may increase the binary size by too much, but I can not tell that for sure. I've not looked into that part yet.
 
 ## Disclaimer
 
