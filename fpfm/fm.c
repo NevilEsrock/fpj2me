@@ -6,6 +6,7 @@
 #include "media.h"
 #include "sysinfo.h"
 #include "fs.h"
+#include "textfind.h"
 #include "cksum.h"
 
 /* ---------------------------------------------------------------- state */
@@ -389,6 +390,7 @@ static lv_obj_t *ta; static char *ed_buf; static char ed_path[512], ed_name[128]
 static int ed_eol, ed_dirty, ed_ro, ed_bom; /* ed_eol: 0 LF, 1 CRLF, 2 CR */
 static const char *eol_name[] = { "LF", "CRLF", "CR" };
 static char pending_edit[128];
+static char find_str[64], repl_str[64];
 
 static void ta_style(lv_obj_t *t, int ro) {
 	lv_obj_set_style_text_font(t, &tfont, 0);
@@ -874,11 +876,14 @@ static const char help_text[] =
 "EDITOR KEYS\n"
 "2-9: multi-tap letters. 1: punctuation. 0: space, then 0. *: symbols. #: mode abc / Abc / ABC / 123 / D-pad. In D-pad mode 2/4/6/8 move the cursor, 1/3/7/9 move diagonally, 5 = OK; 0 does nothing (use 123 mode for numbers).\n"
 "OK: new line. Right soft: delete (the whole selection if there is one).\n"
-"Left soft: menu (copy, cut, paste, select all, save, wrap, line ends).\n\n"
+"Left soft: menu (find, replace, copy, cut, paste, select all, save, wrap, line ends).\n\n"
 "NAME BOXES (rename, new file/folder)\n"
 "Same selection keys: call key + arrows selects, or tap the call key then move. With a selection: Left soft = Copy, Right soft = Cut. Call key + OK = paste (the text clipboard is shared with the editor). Copy with nothing selected copies the whole name. Right soft = Del; when the box is empty it turns into Back and leaves without changes.\n\n"
 "VIEWER\n"
-"1 / 7: top / bottom. OK: copy selection, or close. Menu: Edit this file.\n\n"
+"1 / 7: top / bottom. 3: find. OK: copy selection, or close. Menu: Find, Find next, Edit this file.\n\n"
+"FIND AND REPLACE\n"
+"Menu > Find: type the text and press OK; the first match after the cursor is selected, and Find next (menu) continues from there, wrapping to the top. The box keeps the last search text, already selected, so just start typing to replace it. Upper and lower case are treated the same.\n"
+"Menu > Find and replace (editor): type what to find, then what to put instead (empty deletes it), then confirm. All matches are replaced at once; the count is shown first. Save to keep it, or Exit without saving to throw it away.\n\n"
 "Files over 128K open with word wrap off, because wrapping huge text is slow. If memory runs out the file is closed and unsaved changes go to NAME.recovered.\n";
 
 static lv_obj_t *hta; static int help_prev;
@@ -1232,7 +1237,7 @@ static void show_state(void) {
 }
 
 /* ---------------------------------------------------------------- key handling */
-enum { E_SAVE, E_SAVEEXIT, E_EXIT, E_TOP, E_BOTTOM, E_WRAP, E_EOL, E_COPY, E_CUT, E_PASTE, E_SELALL, E_EDIT, E_HELP, E_MEM, E_TIMEOUT };
+enum { E_SAVE, E_SAVEEXIT, E_EXIT, E_TOP, E_BOTTOM, E_WRAP, E_EOL, E_COPY, E_CUT, E_PASTE, E_SELALL, E_EDIT, E_HELP, E_MEM, E_TIMEOUT, E_FIND, E_FINDNEXT, E_REPLACE };
 static lbox_t emenu; static int emenu_open, em_id[20];
 static const char *em_text(void *c, int i, uint32_t *col) {
 	static char b[32]; (void)c; (void)col;
@@ -1248,6 +1253,9 @@ static const char *em_text(void *c, int i, uint32_t *col) {
 	case E_CUT: return "Cut";
 	case E_PASTE: return "Paste";
 	case E_SELALL: return "Select all";
+	case E_FIND: return "Find";
+	case E_FINDNEXT: return "Find next";
+	case E_REPLACE: return "Find and replace";
 	case E_EDIT: return "Edit this file";
 	case E_HELP: return "Help";
 	case E_MEM: return "System stats";
@@ -1273,6 +1281,7 @@ static void em_open(void) {
 	em_id[n++] = E_COPY;
 	if (!ed_ro) { em_id[n++] = E_CUT; if (tclip_n) em_id[n++] = E_PASTE; }
 	em_id[n++] = E_SELALL;
+	em_id[n++] = E_FIND; if (find_str[0]) em_id[n++] = E_FINDNEXT; if (!ed_ro) em_id[n++] = E_REPLACE;
 	if (ed_ro) em_id[n++] = E_EDIT; else { em_id[n++] = E_SAVE; em_id[n++] = E_SAVEEXIT; }
 	em_id[n++] = E_TOP; em_id[n++] = E_BOTTOM; em_id[n++] = E_WRAP; if (!ed_ro) em_id[n++] = E_EOL; em_id[n++] = E_TIMEOUT; em_id[n++] = E_MEM; em_id[n++] = E_HELP; em_id[n++] = E_EXIT;
 	lbox_init(&emenu, scr, POPX, (H - fit_rows(n) * ROW_H) / 2 - 10, POPW, fit_rows(n));
@@ -1333,6 +1342,75 @@ static void tx_selall(void) {
 	lv_textarea_set_cursor_pos(ta, (int)chars_upto(t, strlen(t)));
 	sel_show();
 }
+/* ---- find / find and replace (plain text, ASCII case-insensitive) */
+static void ed_find_next(void) {
+	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; int wrapped = 0;
+	uint32_t a, b;
+	if (!fl) { snprintf(note, sizeof note, "nothing to find"); return; }
+	from = byte_of(t, cpos());
+	if (sel_range(&a, &b)) from = byte_of(t, b);           /* continue after the current selection */
+	p = tf_find(t, tl, from, find_str, fl);
+	if (p < 0 && from) { p = tf_find(t, tl, 0, find_str, fl); wrapped = 1; }
+	if (p < 0) { snprintf(note, sizeof note, "not found"); return; }
+	a = chars_upto(t, (size_t)p); b = chars_upto(t, (size_t)p + fl);
+	sel_anchor = (int)a; sel_sticky = 0;
+	lv_textarea_set_cursor_pos(ta, (int)b);
+	sel_show();
+	snprintf(note, sizeof note, wrapped ? "wrapped" : "found");
+}
+static void find_done(const char *s) {
+	panel_done();
+	if (s[0]) { snprintf(find_str, sizeof find_str, "%s", s); ed_find_next(); }
+	ed_info();
+}
+/* open a one-line box with the previous text pre-selected, so typing replaces it */
+static void find_prompt(const char *title, const char *init, void (*done)(const char *)) {
+	prompt(title, init, done);
+	if (init[0]) {
+		sel_anchor = 0; sel_sticky = 0;
+		lv_textarea_set_cursor_pos(panel_ta, (int)chars_upto(init, strlen(init)));
+		sel_show(); in_soft();
+	}
+}
+static void do_find(void) { find_prompt("Find:", find_str, find_done); }
+static void repl_all_yes(void) {
+	const char *t; size_t tl, fl = strlen(find_str), rl = strlen(repl_str), nl, ol; char *nb; int n; long p; uint32_t cur;
+	panel_close(); state = S_EDIT;
+	t = lv_textarea_get_text(ta); tl = strlen(t);
+	n = tf_count(t, tl, find_str, fl);
+	if (!n) { snprintf(note, sizeof note, "not found"); show_state(); ed_info(); return; }
+	nl = tl + (size_t)n * rl - (size_t)n * fl;
+	if (nl > MAX_EDIT) { msg("The result would be over 1 MiB", NULL); return; }
+	if (!mem_ok(nl * 2 + 8192)) return;
+	nb = tf_replace(t, tl, find_str, fl, repl_str, rl, &ol);
+	if (!nb) { msg("Out of memory", NULL); return; }
+	p = tf_find(t, tl, 0, find_str, fl);
+	cur = chars_upto(nb, (size_t)p + rl);
+	sel_clear();
+	lv_textarea_set_text(ta, nb);
+	lv_textarea_set_cursor_pos(ta, (int)cur);
+	free(nb);
+	ed_dirty = 1;
+	snprintf(note, sizeof note, "%d replaced", n);
+	show_state(); ed_info();
+}
+static void repl_done(const char *s) {
+	const char *t; size_t fl = strlen(find_str); int n; char q[240];
+	panel_done();
+	snprintf(repl_str, sizeof repl_str, "%s", s);
+	t = lv_textarea_get_text(ta);
+	n = tf_count(t, strlen(t), find_str, fl);
+	if (!n) { snprintf(note, sizeof note, "not found"); ed_info(); return; }
+	snprintf(q, sizeof q, "Replace %d match%s of \"%.30s\" with \"%.30s\"?", n, n == 1 ? "" : "es", find_str, repl_str);
+	ask(q, repl_all_yes);
+}
+static void repl_find_done(const char *s) {
+	panel_done();
+	if (!s[0]) { ed_info(); return; }
+	snprintf(find_str, sizeof find_str, "%s", s);
+	find_prompt("Replace with (empty = delete):", repl_str, repl_done);
+}
+static void do_replace(void) { find_prompt("Find:", find_str, repl_find_done); }
 static void editor_menu_pick(int idx) {
 	int which = em_id[idx];
 	em_close();
@@ -1348,6 +1426,9 @@ static void editor_menu_pick(int idx) {
 	case E_CUT: tx_copy(1); break;
 	case E_PASTE: tx_paste(); break;
 	case E_SELALL: tx_selall(); break;
+	case E_FIND: do_find(); return;
+	case E_FINDNEXT: ed_find_next(); break;
+	case E_REPLACE: do_replace(); return;
 	case E_TIMEOUT: to_dialog(); return;
 	case E_MEM: meminfo_msg(); return;
 	case E_HELP: help_open(help_text); return;
@@ -1409,6 +1490,7 @@ static void text_key(int k) {
 	if (state == S_VIEW) {
 		if (k == '1') ed_goto(0);
 		else if (k == '7') ed_goto(1);
+		else if (k == '3') do_find();
 		else if (k == K_LSOFT) em_open();
 		else if (k == K_OK) { if (sel_range(&a, &b)) tx_copy(0); else ed_close(); }
 		else if (k == K_RSOFT) { if (sel_anchor >= 0) sel_clear(); else ed_close(); }
