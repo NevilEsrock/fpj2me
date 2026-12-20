@@ -108,7 +108,7 @@ static lv_display_t *disp;
 static const lv_font_t *FONT;
 static lv_obj_t *scr, *title, *softl, *softr, *softc, *body;
 
-enum { S_LIST, S_MENU, S_VIEW, S_EDIT, S_INPUT, S_CONFIRM, S_MSG, S_HELP, S_CKMENU, S_CKRES, S_TOMENU, S_CHOICE, S_CLIP };
+enum { S_LIST, S_MENU, S_VIEW, S_EDIT, S_INPUT, S_CONFIRM, S_MSG, S_HELP, S_CKMENU, S_CKRES, S_TOMENU, S_CHOICE, S_CLIP, S_FIND };
 static int state, prev_state;
 static char cwd[512] = "/";
 static fs_ent *ents; static int nent, sel, top;
@@ -143,8 +143,8 @@ static lv_obj_t *mk_box(lv_obj_t *p, int x, int y, int w, int h, uint32_t col) {
 
 /* ---------------------------------------------------------------- list box (files / menu) */
 typedef struct {
-	lv_obj_t *box, **row, **lab;
-	int rows, n, sel, top;
+	lv_obj_t *box, **row, **lab, *sb;
+	int rows, n, sel, top, w;
 	const char *(*text)(void *ctx, int i, uint32_t *col);
 	void *ctx;
 	int rh; const lv_font_t *font;
@@ -168,11 +168,21 @@ static void lbox_draw(lbox_t *l) {
 		lv_obj_set_style_text_color(l->lab[i], lv_color_hex(k == l->sel ? 0xffffff : col), 0);
 		set_text(l->lab[i], s);
 	}
+	if (l->sb) {                    /* scroll bar: only when there are more rows than fit */
+		if (l->n > l->rows) {
+			int th = l->rows * l->rh, bh = th * l->rows / l->n, by;
+			if (bh < 8) bh = 8;
+			by = (th - bh) * l->top / (l->n - l->rows);
+			lv_obj_set_pos(l->sb, l->w - 5, by);
+			lv_obj_set_size(l->sb, 3, bh);
+			lv_obj_remove_flag(l->sb, LV_OBJ_FLAG_HIDDEN);
+		} else lv_obj_add_flag(l->sb, LV_OBJ_FLAG_HIDDEN);
+	}
 }
 static void lbox_init2(lbox_t *l, lv_obj_t *parent, int x, int y, int w, int rows, const lv_font_t *font, int rh) {
 	int i;
 	l->rows = rows; l->row = malloc(rows * sizeof(void*)); l->lab = malloc(rows * sizeof(void*));
-	l->rh = rh; l->font = font; l->bg = NULL; l->ctx = NULL;
+	l->rh = rh; l->font = font; l->bg = NULL; l->ctx = NULL; l->w = w;
 	l->box = mk_box(parent, x, y, w, rows * rh, C_BG);
 	lab_font = font;
 	for (i = 0; i < rows; i++) {
@@ -181,6 +191,8 @@ static void lbox_init2(lbox_t *l, lv_obj_t *parent, int x, int y, int w, int row
 		l->lab[i] = mk_label(l->row[i], 2, 1, w - 4, C_TXT);
 	}
 	lab_font = NULL;
+	l->sb = mk_box(l->box, w - 4, 0, 3, 8, 0x5a6a85);
+	lv_obj_add_flag(l->sb, LV_OBJ_FLAG_HIDDEN);
 	l->n = l->sel = l->top = 0;
 }
 static void lbox_init(lbox_t *l, lv_obj_t *parent, int x, int y, int w, int rows) { lbox_init2(l, parent, x, y, w, rows, &tfont, ROW_H); }
@@ -255,6 +267,9 @@ static void sort_ents(void) {
 }
 
 static void show_state(void);
+static void fd_end_typing(void);
+static void fd_sync_strings(void);
+static void fd_soft(void);
 static void msg(const char *fmt, const char *a);
 static void open_media(fs_ent *e);
 
@@ -315,36 +330,44 @@ static int tap_key = -1, tap_idx; static uint32_t tap_time; static int tap_upper
 static const char *mode_name[] = { "abc", "Abc", "ABC", "123", "D-pad" };
 #define TAP_MS 900
 
+static lv_obj_t *ta;
+static void ud_log_ins(const char *u);      /* undo log, see below */
+static void ud_log_back(void);
+static void ud_break(void);
 static void ta_commit(void) { tap_key = -1; }
-static char ta_prev_char(lv_obj_t *ta) {
-	const char *t = lv_textarea_get_text(ta); uint32_t pos = lv_textarea_get_cursor_pos(ta);
+static char ta_prev_char(lv_obj_t *tw) {
+	const char *t = lv_textarea_get_text(tw); uint32_t pos = lv_textarea_get_cursor_pos(tw);
 	return pos ? t[pos - 1] : 0;
 }
-static void ta_add(lv_obj_t *ta, int c) { lv_textarea_add_char(ta, c); }
+static void ta_add(lv_obj_t *tw, int c) {
+	if (tw == ta) { char u[2] = { (char)c, 0 }; ud_log_ins(u); }
+	lv_textarea_add_char(tw, c);
+}
+static void ta_back(lv_obj_t *tw) { if (tw == ta) ud_log_back(); lv_textarea_delete_char(tw); }
 /* returns 1 if the key was consumed; one_line forbids newlines */
-static int ta_key(lv_obj_t *ta, int k, int *changed) {
+static int ta_key(lv_obj_t *tw, int k, int *changed) {
 	const char *set = NULL; uint32_t now = plat_ms();
 	*changed = 0;
-	if (k == K_UP) { ta_commit(); lv_textarea_cursor_up(ta); return 1; }
-	if (k == K_DOWN) { ta_commit(); lv_textarea_cursor_down(ta); return 1; }
-	if (k == K_LEFT) { ta_commit(); lv_textarea_cursor_left(ta); return 1; }
-	if (k == K_RIGHT) { ta_commit(); lv_textarea_cursor_right(ta); return 1; }
-	if (k == K_RSOFT) { ta_commit(); lv_textarea_delete_char(ta); *changed = 1; return 1; }
+	if (k == K_UP) { ta_commit(); lv_textarea_cursor_up(tw); return 1; }
+	if (k == K_DOWN) { ta_commit(); lv_textarea_cursor_down(tw); return 1; }
+	if (k == K_LEFT) { ta_commit(); lv_textarea_cursor_left(tw); return 1; }
+	if (k == K_RIGHT) { ta_commit(); lv_textarea_cursor_right(tw); return 1; }
+	if (k == K_RSOFT) { ta_commit(); ta_back(tw); *changed = 1; return 1; }
 	if (k == K_HASH) { ta_commit(); tap_mode = (tap_mode + 1) % 5; return 1; }
 	if (k == K_STAR) {
 		/* symbol cycle */
 		int n = (int)strlen(sym_tab);
-		if (tap_key == 100 && now - tap_time < TAP_MS) { lv_textarea_delete_char(ta); tap_idx = (tap_idx + 1) % n; }
+		if (tap_key == 100 && now - tap_time < TAP_MS) { ta_back(tw); tap_idx = (tap_idx + 1) % n; }
 		else { tap_key = 100; tap_idx = 0; }
-		ta_add(ta, sym_tab[tap_idx]); tap_time = now; *changed = 1; return 1;
+		ta_add(tw, sym_tab[tap_idx]); tap_time = now; *changed = 1; return 1;
 	}
 	if (k >= '0' && k <= '9') {
 		int d = k - '0', n, c;
-		if (tap_mode >= 3) { ta_commit(); ta_add(ta, k); *changed = 1; return 1; }
+		if (tap_mode >= 3) { ta_commit(); ta_add(tw, k); *changed = 1; return 1; }
 		set = tap_tab[d]; n = (int)strlen(set);
-		if (tap_key == d && now - tap_time < TAP_MS) { lv_textarea_delete_char(ta); tap_idx = (tap_idx + 1) % n; }
+		if (tap_key == d && now - tap_time < TAP_MS) { ta_back(tw); tap_idx = (tap_idx + 1) % n; }
 		else {
-			char p = ta_prev_char(ta);
+			char p = ta_prev_char(tw);
 			tap_key = d; tap_idx = 0;
 			tap_upper = tap_mode == 2 || (tap_mode == 1 && (!p || p == ' ' || p == '\n'
 				|| p == '.' || p == '!' || p == '?'));
@@ -352,7 +375,7 @@ static int ta_key(lv_obj_t *ta, int k, int *changed) {
 		}
 		c = set[tap_idx];
 		if (tap_upper && c >= 'a' && c <= 'z') c -= 32;
-		ta_add(ta, c); tap_time = now; *changed = 1;
+		ta_add(tw, c); tap_time = now; *changed = 1;
 		return 1;
 	}
 	return 0;
@@ -391,8 +414,6 @@ static int ed_eol, ed_dirty, ed_ro, ed_bom; /* ed_eol: 0 LF, 1 CRLF, 2 CR */
 static const char *eol_name[] = { "LF", "CRLF", "CR" };
 static char pending_edit[128];
 static char find_str[64], repl_str[64];
-static int rep_mode;                       /* one-by-one replace running */
-static char pos_note[24];                  /* "2 of 5" for the status bar */
 
 static void ta_style(lv_obj_t *t, int ro) {
 	lv_obj_set_style_text_font(t, &tfont, 0);
@@ -431,6 +452,119 @@ static uint32_t chars_upto(const char *t, size_t nbytes) {
 	for (i = 0; i < nbytes && t[i]; i++) if (((uint8_t)t[i] & 0xc0) != 0x80) n++;
 	return n;
 }
+/* ---------------------------------------------------------------- undo / redo (editor)
+ * Every change of the edited text is logged as an operation: at character position pos, the text
+ * 'del' was removed and 'ins' was put there.  Operations are grouped (typing a word, one paste,
+ * one replace ...); a pause of 1.5 s, moving the cursor or any other action starts a new group.
+ * Undo / redo move whole groups.  The log is limited in size; the oldest groups are dropped. */
+static void sel_clear(void);
+typedef struct { uint32_t pos; char *del, *ins; } ud_op_t;
+typedef struct { ud_op_t *op; int n, cap; size_t bytes; } ud_grp_t;
+#define UD_MAXG 300
+#define UD_BYTES (192 * 1024)
+#define UD_BIGOP (64 * 1024)
+static ud_grp_t *ud_u[UD_MAXG], *ud_r[UD_MAXG];
+static int ud_un, ud_rn, ud_open, ud_quiet; static size_t ud_total; static uint32_t ud_last;
+static int ud_active(void) { return ta && !ed_ro && !ud_quiet; }
+static void ud_free_grp(ud_grp_t *g) {
+	int i;
+	for (i = 0; i < g->n; i++) { free(g->op[i].del); free(g->op[i].ins); }
+	free(g->op); ud_total -= g->bytes; free(g);
+}
+static void ud_clear_redo(void) { while (ud_rn) ud_free_grp(ud_r[--ud_rn]); }
+static void ud_clear(void) { ud_clear_redo(); while (ud_un) ud_free_grp(ud_u[--ud_un]); ud_open = 0; }
+static void ud_break(void) { ud_open = 0; }
+static char *ud_dup(const char *s, size_t n) { char *p = malloc(n + 1); if (p) { memcpy(p, s, n); p[n] = 0; } return p; }
+static ud_grp_t *ud_group(void) {
+	uint32_t now = plat_ms();
+	ud_grp_t *g = ud_un ? ud_u[ud_un - 1] : NULL;
+	if (ud_open && g && now - ud_last <= 1500 && g->n < 200 && g->bytes < 4096) return g;
+	g = calloc(1, sizeof *g);
+	if (!g) return NULL;
+	if (ud_un == UD_MAXG) { ud_free_grp(ud_u[0]); memmove(ud_u, ud_u + 1, (UD_MAXG - 1) * sizeof ud_u[0]); ud_un--; }
+	ud_u[ud_un++] = g; ud_open = 1;
+	return g;
+}
+/* log one operation (pos in characters) */
+static void ud_log(uint32_t pos, const char *del, size_t dl, const char *ins, size_t il) {
+	ud_grp_t *g; ud_op_t *o;
+	if (!ud_active() || (!dl && !il)) return;
+	if (dl + il > UD_BIGOP) { ud_clear(); return; }
+	ud_clear_redo();
+	g = ud_group(); ud_last = plat_ms();
+	if (!g) { ud_clear(); return; }
+	o = g->n ? &g->op[g->n - 1] : NULL;
+	if (o && !dl && !o->del[0] && o->ins[0] && pos == o->pos + chars_upto(o->ins, strlen(o->ins))) {          /* typing on */
+		size_t ol = strlen(o->ins); char *n = realloc(o->ins, ol + il + 1);
+		if (n) { memcpy(n + ol, ins, il); n[ol + il] = 0; o->ins = n; g->bytes += il; ud_total += il; goto done; }
+	} else if (o && !il && !o->del[0] && o->ins[0]) {                                                       /* backspace in what was just typed */
+		size_t ol = strlen(o->ins), cl = chars_upto(del, dl);
+		if (pos + cl == o->pos + chars_upto(o->ins, ol) && ol >= dl && !memcmp(o->ins + ol - dl, del, dl)) {
+			o->ins[ol - dl] = 0; g->bytes -= dl; ud_total -= dl;
+			if (!o->ins[0]) { free(o->del); free(o->ins); g->n--; }
+			goto done;
+		}
+	} else if (o && !il && !o->ins[0] && o->del[0] && pos + chars_upto(del, dl) == o->pos) {                 /* backspacing on */
+		size_t ol = strlen(o->del); char *n = malloc(ol + dl + 1);
+		if (n) { memcpy(n, del, dl); memcpy(n + dl, o->del, ol); n[ol + dl] = 0; free(o->del); o->del = n; o->pos = pos; g->bytes += dl; ud_total += dl; goto done; }
+	}
+	if (g->n == g->cap) {
+		int nc = g->cap ? g->cap * 2 : 8; ud_op_t *n = realloc(g->op, nc * sizeof *n);
+		if (!n) { ud_clear(); return; }
+		g->op = n; g->cap = nc;
+	}
+	o = &g->op[g->n];
+	o->pos = pos; o->del = ud_dup(del, dl); o->ins = ud_dup(ins, il);
+	if (!o->del || !o->ins) { free(o->del); free(o->ins); ud_clear(); return; }
+	g->n++; g->bytes += dl + il; ud_total += dl + il;
+done:
+	while (ud_total > UD_BYTES && ud_un > 1) {        /* over the limit: forget the oldest */
+		ud_free_grp(ud_u[0]); memmove(ud_u, ud_u + 1, (ud_un - 1) * sizeof ud_u[0]); ud_un--;
+	}
+}
+static void ud_log_ins(const char *u) { if (ud_active()) ud_log(lv_textarea_get_cursor_pos(ta), "", 0, u, strlen(u)); }
+static void ud_log_back(void) {             /* the character before the cursor is about to be deleted */
+	const char *t; uint32_t pos; size_t b, e;
+	if (!ud_active()) return;
+	pos = lv_textarea_get_cursor_pos(ta);
+	if (!pos) return;
+	t = lv_textarea_get_text(ta);
+	e = byte_of(t, pos); b = byte_of(t, pos - 1);
+	ud_log(pos - 1, t + b, e - b, "", 0);
+}
+/* delete cc characters before the cursor / insert text at the cursor, logged */
+static void ed_ins(const char *u) { ud_log_ins(u); lv_textarea_add_text(ta, u); }
+static void ud_apply(ud_op_t *o, int undo) {
+	const char *rem = undo ? o->ins : o->del, *put = undo ? o->del : o->ins;
+	size_t rb = strlen(rem), pb = strlen(put); uint32_t rc = chars_upto(rem, rb), pc = chars_upto(put, pb), i;
+	ud_quiet = 1;
+	if (rb + pb <= 512) {
+		lv_textarea_set_cursor_pos(ta, (int)(o->pos + rc));
+		for (i = 0; i < rc; i++) lv_textarea_delete_char(ta);
+		if (pb) lv_textarea_add_text(ta, put);
+	} else {
+		const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), bs = byte_of(t, o->pos); char *nb = malloc(tl - rb + pb + 1);
+		if (nb) {
+			memcpy(nb, t, bs); memcpy(nb + bs, put, pb); memcpy(nb + bs + pb, t + bs + rb, tl - bs - rb + 1);
+			lv_textarea_set_text(ta, nb); free(nb);
+		}
+	}
+	lv_textarea_set_cursor_pos(ta, (int)(o->pos + pc));
+	ud_quiet = 0;
+}
+static void ed_undo(int redo) {
+	ud_grp_t *g; int i;
+	if (ed_ro || !ta) return;
+	if (!(redo ? ud_rn : ud_un)) { snprintf(note, sizeof note, redo ? "nothing to redo" : "nothing to undo"); return; }
+	g = redo ? ud_r[--ud_rn] : ud_u[--ud_un];
+	sel_clear(); tap_key = -1;
+	if (redo) for (i = 0; i < g->n; i++) ud_apply(&g->op[i], 0);
+	else for (i = g->n - 1; i >= 0; i--) ud_apply(&g->op[i], 1);
+	if (redo) ud_u[ud_un++] = g; else ud_r[ud_rn++] = g;
+	ud_open = 0; ed_dirty = 1;
+	snprintf(note, sizeof note, redo ? "redo" : "undo");
+}
+
 static int sel_range(uint32_t *a, uint32_t *b) {
 	uint32_t c;
 	if (!sa() || sel_anchor < 0) return 0;
@@ -459,13 +593,11 @@ static void ed_info(void) {
 	snprintf(b, sizeof b, "%u:%u %s", (unsigned)line, (unsigned)col, eol_name[ed_eol]);
 	set_text(titler, b);
 	if (note[0]) { snprintf(b, sizeof b, "%s", note); note[0] = 0; }
-	else if (rep_mode && state == S_EDIT) snprintf(b, sizeof b, "%s", pos_note);
 	else if (sel_range(&a, &e)) snprintf(b, sizeof b, "SEL %u", (unsigned)(e - a));
 	else if (sel_sticky) snprintf(b, sizeof b, "SELECT");
 	else if (state == S_EDIT) snprintf(b, sizeof b, "%s", mode_name[tap_mode]);
 	else b[0] = 0;
 	set_text(softc, b);
-	if (rep_mode && state == S_EDIT) { set_text(softl, "Replace"); set_text(softr, "Skip"); }
 }
 static void prog_show(const char *text, int pct);
 static void prog_close(void);
@@ -505,6 +637,7 @@ static int open_text(const char *name, int ro) {
 	ed_ro = ro; ed_dirty = 0; tap_key = -1;
 	snprintf(ed_path, sizeof ed_path, "%s", path);
 	snprintf(ed_name, sizeof ed_name, "%s", name);
+	ud_clear();
 	ta = lv_textarea_create(scr);
 	lv_obj_set_pos(ta, 0, ROW_H); lv_obj_set_size(ta, W, H - ROW_H - BAR_H);
 	ta_style(ta, 0);      /* cursor visible in viewer too */
@@ -568,8 +701,10 @@ static int mem_ok(size_t extra) {
 	}
 	return 0;
 }
+static void fd_destroy(void);
 static void ed_close(void) {
-	lv_obj_delete(ta); ta = NULL; sel_anchor = -1; sel_sticky = 0; rep_mode = 0; title_plain();
+	fd_destroy();
+	lv_obj_delete(ta); ta = NULL; ud_clear(); sel_anchor = -1; sel_sticky = 0; title_plain();
 	lv_obj_remove_flag(flist.box, LV_OBJ_FLAG_HIDDEN);
 	state = S_LIST;
 	{ char keep[128]; snprintf(keep, sizeof keep, "%s", ed_name); reload(keep); }
@@ -633,10 +768,10 @@ static int panel_scroll(int k) {
 	lv_obj_scroll_by(panel, 0, d, LV_ANIM_OFF);
 	return 1;
 }
-static lv_obj_t *pbar; static int fp_mode;      /* fp_mode: see the find / replace boxes */
+static lv_obj_t *pbar;
 static void panel_close(void) {
 	if (panel) lv_obj_delete(panel);
-	panel = panel_lab = panel_ta = NULL; pbar = NULL; fp_mode = 0;
+	panel = panel_lab = panel_ta = NULL; pbar = NULL;
 }
 /* modal progress/loading panel: text + optional bar (pct < 0 = no bar); safe to call repeatedly */
 static void prog_show(const char *text, int pct) {
@@ -959,6 +1094,7 @@ static const char help_text[] =
 "FIND AND REPLACE\n"
 "Menu > Find: type the text and press OK; the first match after the cursor is selected, and Find next (menu) continues from there, wrapping to the top. The box keeps the last search text, already selected, so just start typing to replace it. Upper and lower case are treated the same.\n"
 "Menu > Find and replace (editor): type what to find, then what to put instead (empty deletes it). In both boxes Up switches Match case, and in the replace boxes Down switches Replace all. Without Replace all the first match is selected and the bar shows Replace / Skip: left soft replaces it and goes on, right soft skips it, OK stops. With Replace all the count is shown and you confirm. The bar shows the position as 2 of 5. Save to keep the changes, or Exit without saving to throw them away.\n\n"
+"UNDO AND REDO (editor)\nDial + Star = undo, Dial + Hash = redo, or Menu > Undo / Redo. Typing, deleting, paste, cut and replace are all undone step by step (typing a word counts as one step; a pause or moving the cursor starts a new step). The last 192 KB of changes are kept; the history is cleared when the file is closed.\n\n"
 "CLIPBOARD HISTORY\n"
 "Menu > Clipboard history (file manager, viewer and editor) lists the last 20 copied texts, newest first. OK moves the selected one to the top, which makes it the text that Paste inserts. Left soft deletes it at once, right soft goes back. Copying the same text again just moves it up. When 20 are stored you are asked whether to replace the oldest one; if not, the copy can still be pasted once. If the history memory is full you get a warning.\n\n"
 "Files over 128K open with word wrap off, because wrapping huge text is slow. If memory runs out the file is closed and unsaved changes go to NAME.recovered.\n";
@@ -1359,6 +1495,7 @@ static void show_state(void) {
 		break; }
 	case S_MENU: soft("Select", "", "Cancel"); break;
 	case S_CLIP: soft("Delete", "Use", "Back"); break;
+	case S_FIND: fd_end_typing(); fd_sync_strings(); fd_soft(); break;
 	case S_VIEW: soft("Menu", "", "Back"); ed_info(); break;
 	case S_EDIT: soft("Menu", "", "Del"); ed_info(); break;
 	default: break;
@@ -1366,8 +1503,8 @@ static void show_state(void) {
 }
 
 /* ---------------------------------------------------------------- key handling */
-enum { E_SAVE, E_SAVEEXIT, E_EXIT, E_TOP, E_BOTTOM, E_WRAP, E_EOL, E_COPY, E_CUT, E_PASTE, E_SELALL, E_EDIT, E_HELP, E_MEM, E_TIMEOUT, E_FIND, E_FINDNEXT, E_REPLACE, E_CLIPH };
-static lbox_t emenu; static int emenu_open, em_id[20];
+enum { E_SAVE, E_SAVEEXIT, E_EXIT, E_TOP, E_BOTTOM, E_WRAP, E_EOL, E_COPY, E_CUT, E_PASTE, E_SELALL, E_EDIT, E_HELP, E_MEM, E_TIMEOUT, E_FIND, E_FINDNEXT, E_REPLACE, E_CLIPH, E_UNDO, E_REDO };
+static lbox_t emenu; static int emenu_open, em_id[24];
 static const char *em_text(void *c, int i, uint32_t *col) {
 	static char b[32]; (void)c; (void)col;
 	switch (em_id[i]) {
@@ -1382,6 +1519,8 @@ static const char *em_text(void *c, int i, uint32_t *col) {
 	case E_CUT: return "Cut";
 	case E_PASTE: return "Paste";
 	case E_SELALL: return "Select all";
+	case E_UNDO: return "Undo";
+	case E_REDO: return "Redo";
 	case E_CLIPH: return "Clipboard history";
 	case E_FIND: return "Find";
 	case E_FINDNEXT: return "Find next";
@@ -1408,18 +1547,20 @@ static void apply_wrap(void) {
 }
 static void em_open(void) {
 	int n = 0;
+	if (!ed_ro) em_id[n++] = E_EXIT;
 	em_id[n++] = E_COPY;
 	if (!ed_ro) { em_id[n++] = E_CUT; if (tclip_n) em_id[n++] = E_PASTE; }
 	em_id[n++] = E_CLIPH;
+	if (!ed_ro) { em_id[n++] = E_UNDO; em_id[n++] = E_REDO; }
 	em_id[n++] = E_SELALL;
 	em_id[n++] = E_FIND; if (find_str[0]) em_id[n++] = E_FINDNEXT; if (!ed_ro) em_id[n++] = E_REPLACE;
 	if (ed_ro) em_id[n++] = E_EDIT; else { em_id[n++] = E_SAVE; em_id[n++] = E_SAVEEXIT; }
-	em_id[n++] = E_TOP; em_id[n++] = E_BOTTOM; em_id[n++] = E_WRAP; if (!ed_ro) em_id[n++] = E_EOL; em_id[n++] = E_TIMEOUT; em_id[n++] = E_MEM; em_id[n++] = E_HELP; em_id[n++] = E_EXIT;
+	em_id[n++] = E_TOP; em_id[n++] = E_BOTTOM; em_id[n++] = E_WRAP; if (!ed_ro) em_id[n++] = E_EOL; em_id[n++] = E_TIMEOUT; em_id[n++] = E_MEM; em_id[n++] = E_HELP; if (ed_ro) em_id[n++] = E_EXIT;
 	lbox_init(&emenu, scr, POPX, (H - fit_rows(n) * ROW_H) / 2 - 10, POPW, fit_rows(n));
 	lv_obj_set_style_bg_color(emenu.box, lv_color_hex(C_PANEL), 0);
 	lv_obj_set_style_border_width(emenu.box, 1, 0);
 	lv_obj_set_style_border_color(emenu.box, lv_color_hex(C_SEL), 0);
-	emenu.n = n; emenu.text = em_text; emenu.sel = 0; emenu.top = 0;
+	emenu.n = n; emenu.text = em_text; emenu.sel = em_id[0] == E_EXIT ? 1 : 0; emenu.top = 0;      /* start below 'Exit without saving' */
 	emenu_open = 1;
 	lbox_draw(&emenu);
 	soft("Select", "", "Cancel");
@@ -1436,6 +1577,7 @@ static void sel_delete(void) {
 	uint32_t a, b, n;
 	if (!sel_range(&a, &b)) { sel_clear(); return; }
 	lv_textarea_set_cursor_pos(ta, b);
+	{ const char *t = lv_textarea_get_text(ta); size_t bs = byte_of(t, a), be = byte_of(t, b); ud_log(a, t + bs, be - bs, "", 0); }
 	for (n = b - a; n; n--) lv_textarea_delete_char(ta);
 	sel_clear(); ed_dirty = 1;
 }
@@ -1460,9 +1602,10 @@ static void tx_paste(void) {
 	uint32_t a, b;
 	if (ed_ro || !tclip_n) return;
 	if (!mem_ok(tclip_n * 2)) return;
+	ud_break();
 	if (sel_range(&a, &b)) sel_delete(); else sel_clear();
 	tap_key = -1;
-	lv_textarea_add_text(ta, tclip);
+	ed_ins(tclip);
 	ed_dirty = 1;
 	snprintf(note, sizeof note, "pasted");
 }
@@ -1472,144 +1615,326 @@ static void tx_selall(void) {
 	lv_textarea_set_cursor_pos(ta, (int)chars_upto(t, strlen(t)));
 	sel_show();
 }
-/* ---- find / find and replace (plain text; match case and replace all are toggles in the boxes) */
-static int opt_case, opt_all;            /* toggles, kept for the session */
-static int rep_done;                     /* how many replaced so far */
-static void fp_text(char *out, size_t n, const char *head) {
-	size_t l = snprintf(out, n, "%s\nUp: match case [%c]", head, opt_case ? 'x' : ' ');
-	if (fp_mode >= 2 && l < n) snprintf(out + l, n - l, "\nDown: replace all [%c]", opt_all ? 'x' : ' ');
+/* ---------------------------------------------------------------- find / find and replace dialog
+ * One translucent box over the text (viewer: find only, editor: find and replace).  The D-pad moves
+ * between the text bars, the previous / next buttons, the Replace button and the check boxes; OK on a
+ * bar types into it (OK or Back on an empty bar returns to moving about); Menu stays available
+ * except while typing. */
+static int opt_case, opt_word, opt_all;
+enum { FI_FIND, FI_PREV, FI_NEXT, FI_REPBAR, FI_REPL, FI_CASE, FI_WORD, FI_ALL };
+typedef struct { lv_obj_t *obj, *lab; int id, row, cx; } fd_item_t;
+static fd_item_t fd_it[8]; static int fd_n, fd_foc, fd_mode, fd_ret, fd_typing, fd_anchor;
+static lv_obj_t *fd_box, *fd_fbar, *fd_rbar, *fd_cnt; static char fd_stat[28];
+static int fd_flags(void) { return (opt_case ? TF_CASE : 0) | (opt_word ? TF_WORD : 0); }
+static void fd_destroy(void) {
+	if (fd_box) lv_obj_delete(fd_box);
+	fd_box = fd_fbar = fd_rbar = fd_cnt = NULL; fd_n = 0; fd_typing = 0;
+}
+static void fd_status(const char *s) {
+	snprintf(fd_stat, sizeof fd_stat, "%s", s);
+	snprintf(note, sizeof note, "%s", s);
+	if (fd_cnt) set_text(fd_cnt, fd_stat);
+}
+/* "2 of 5" for the highlighted match, or how many matches there are */
+static void fd_count(void) {
+	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str); int total, idx; uint32_t a, b; char s[28];
+	if (!fl) { fd_status(""); return; }
+	if (sel_range(&a, &b)) {
+		idx = tf_pos(t, tl, find_str, fl, fd_flags(), byte_of(t, a), &total);
+		snprintf(s, sizeof s, total ? "%d of %d" : "no match", idx, total);
+	} else {
+		total = tf_count(t, tl, find_str, fl, fd_flags());
+		snprintf(s, sizeof s, total ? "%d found" : "no match", total);
+	}
+	fd_status(s);
+}
+static void ed_hit(long p, size_t fl) {          /* select the match that starts at byte p */
+	const char *t = lv_textarea_get_text(ta);
+	sel_anchor = (int)chars_upto(t, (size_t)p); sel_sticky = 0;
+	lv_textarea_set_cursor_pos(ta, (int)chars_upto(t, (size_t)p + fl));
+	sel_show();
 }
 static int ed_find_next(void) {
-	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; int wrapped = 0, idx, total;
-	uint32_t a, b;
-	pos_note[0] = 0;
-	if (!fl) { snprintf(note, sizeof note, "nothing to find"); return 0; }
+	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; uint32_t a, b;
+	if (!fl) { fd_status("nothing to find"); return 0; }
 	from = byte_of(t, cpos());
 	if (sel_range(&a, &b)) from = byte_of(t, b);           /* continue after the current selection */
-	p = tf_find(t, tl, from, find_str, fl, opt_case);
-	if (p < 0 && from) { p = tf_find(t, tl, 0, find_str, fl, opt_case); wrapped = 1; }
-	if (p < 0) { snprintf(note, sizeof note, "not found"); return 0; }
-	(void)wrapped;
-	a = chars_upto(t, (size_t)p); b = chars_upto(t, (size_t)p + fl);
-	sel_anchor = (int)a; sel_sticky = 0;
-	lv_textarea_set_cursor_pos(ta, (int)b);
-	sel_show();
-	idx = tf_pos(t, tl, find_str, fl, opt_case, (size_t)p, &total);
-	snprintf(pos_note, sizeof pos_note, "%d of %d", idx, total);
-	snprintf(note, sizeof note, "%s", pos_note);
+	p = tf_find(t, tl, from, find_str, fl, fd_flags());
+	if (p < 0 && from) p = tf_find(t, tl, 0, find_str, fl, fd_flags());      /* wrap around */
+	if (p < 0) { fd_status("no match"); return 0; }
+	ed_hit(p, fl); fd_count();
 	return 1;
 }
-static void find_done(const char *s) {
-	panel_done();
-	if (s[0]) { snprintf(find_str, sizeof find_str, "%s", s); ed_find_next(); }
-	ed_info();
-}
-/* open a one-line box with the previous text pre-selected, so typing replaces it */
-static void find_prompt(int mode, const char *head, const char *init, void (*done)(const char *)) {
-	char lab[100];
-	fp_mode = mode; fp_text(lab, sizeof lab, head);
-	prompt(lab, init, done);
-	fp_mode = mode;
-	if (init[0]) {
-		sel_anchor = 0; sel_sticky = 0;
-		lv_textarea_set_cursor_pos(panel_ta, (int)chars_upto(init, strlen(init)));
-		sel_show(); in_soft();
-	}
-}
-/* Up / Down in those boxes flip the toggles */
-static int fp_key(int k) {
-	char lab[100]; const char *head;
-	if (!fp_mode || !panel_lab) return 0;
-	if (k == K_UP) opt_case = !opt_case;
-	else if (k == K_DOWN && fp_mode >= 2) opt_all = !opt_all;
-	else return 0;
-	head = fp_mode == 3 ? "Replace with (empty = delete):" : "Find:";
-	fp_text(lab, sizeof lab, head);
-	set_text(panel_lab, lab);
+static int ed_find_prev(void) {
+	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; uint32_t a, b;
+	if (!fl) { fd_status("nothing to find"); return 0; }
+	from = byte_of(t, cpos());
+	if (sel_range(&a, &b)) from = byte_of(t, a);
+	p = tf_rfind(t, tl, from, find_str, fl, fd_flags());
+	if (p < 0) p = tf_rfind(t, tl, tl + 1, find_str, fl, fd_flags());
+	if (p < 0) { fd_status("no match"); return 0; }
+	ed_hit(p, fl); fd_count();
 	return 1;
 }
-static void do_find(void) { find_prompt(1, "Find:", find_str, find_done); }
-static void repl_all_yes(void) {
-	const char *t; size_t tl, fl = strlen(find_str), rl = strlen(repl_str), nl, ol; char *nb; int n; long p; uint32_t cur;
-	panel_close(); state = S_EDIT;
-	t = lv_textarea_get_text(ta); tl = strlen(t);
-	n = tf_count(t, tl, find_str, fl, opt_case);
-	if (!n) { snprintf(note, sizeof note, "not found"); show_state(); ed_info(); return; }
+/* replace every match at once (one undo step) */
+static void fd_replace_all(void) {
+	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), rl = strlen(repl_str), nl, ol; char *nb, s[28]; int n; long p; uint32_t cur;
+	n = tf_count(t, tl, find_str, fl, fd_flags());
+	if (!n) { fd_status("no match"); return; }
 	nl = tl + (size_t)n * rl - (size_t)n * fl;
-	if (nl > MAX_EDIT) { msg("The result would be over 1 MiB", NULL); return; }
+	if (nl > MAX_EDIT) { fd_status("too big"); return; }
 	if (!mem_ok(nl * 2 + 8192)) return;
-	nb = tf_replace(t, tl, find_str, fl, repl_str, rl, opt_case, &ol);
-	if (!nb) { msg("Out of memory", NULL); return; }
-	p = tf_find(t, tl, 0, find_str, fl, opt_case);
+	nb = tf_replace(t, tl, find_str, fl, repl_str, rl, fd_flags(), &ol);
+	if (!nb) { fd_status("no memory"); return; }
+	p = tf_find(t, tl, 0, find_str, fl, fd_flags());
 	cur = chars_upto(nb, (size_t)p + rl);
-	sel_clear();
+	sel_clear(); ud_break();
+	ud_log(0, t, tl, nb, nl);
 	lv_textarea_set_text(ta, nb);
-	lv_textarea_set_cursor_pos(ta, (int)cur);
+	lv_textarea_set_cursor_pos(ta, (int)cur); ud_break();
 	free(nb);
-	ed_dirty = 1;
-	snprintf(note, sizeof note, "%d replaced", n);
-	show_state(); ed_info();
+	ed_dirty = 1; tap_key = -1;
+	snprintf(s, sizeof s, "%d replaced", n);
+	fd_status(s);
 }
-static void repl_done(const char *s) {
-	const char *t; size_t fl = strlen(find_str); int n; char q[240];
-	panel_done();
-	snprintf(repl_str, sizeof repl_str, "%s", s);
-	t = lv_textarea_get_text(ta);
-	n = tf_count(t, strlen(t), find_str, fl, opt_case);
-	if (!n) { snprintf(note, sizeof note, "not found"); ed_info(); return; }
-	if (opt_all) {
-		snprintf(q, sizeof q, "Replace %d match%s of \"%.30s\" with \"%.30s\"?", n, n == 1 ? "" : "es", find_str, repl_str);
-		ask(q, repl_all_yes);
-		return;
-	}
-	/* one by one: select the first match after the cursor */
-	rep_mode = 1; rep_done = 0;
-	ed_find_next();
-	show_state();
+/* replace the highlighted match and move on to the next one */
+static void fd_replace(void) {
+	const char *t; uint32_t a, b; size_t fl = strlen(find_str), rl = strlen(repl_str), bs, be;
+	if (ed_ro || !fl) return;
+	if (opt_all) { fd_replace_all(); return; }
+	if (!sel_range(&a, &b)) { ed_find_next(); return; }              /* nothing highlighted yet: highlight the first match */
+	t = lv_textarea_get_text(ta); bs = byte_of(t, a); be = byte_of(t, b);
+	if (be - bs != fl || tf_find(t + bs, fl, 0, find_str, fl, fd_flags() & TF_CASE) != 0) { ed_find_next(); return; }
+	if (!mem_ok(rl * 2 + 8192)) return;
+	ud_break(); sel_delete(); tap_key = -1;
+	ed_ins(repl_str); ed_dirty = 1; ud_break();
+	if (!ed_find_next()) fd_status("replaced, no more");
 }
-static void repl_find_done(const char *s) {
-	panel_done();
-	if (!s[0]) { ed_info(); return; }
-	snprintf(find_str, sizeof find_str, "%s", s);
-	find_prompt(3, "Replace with (empty = delete):", repl_str, repl_done);
-}
-static void do_replace(void) { find_prompt(2, "Find:", find_str, repl_find_done); }
-static void rep_finish(void) {
-	rep_mode = 0;
-	if (rep_done) snprintf(note, sizeof note, "%d replaced", rep_done);
-	else snprintf(note, sizeof note, "none replaced");
-	sel_clear();
-	show_state();
-}
-/* keys while a one-by-one replace is running: left soft = replace this one, right soft = skip, OK = done */
-static void rpl_key(int k) {
-	uint32_t a, b;
-	if (k == K_OK) { rep_finish(); return; }
-	if (k == K_LSOFT) {
-		const char *t; size_t fl = strlen(find_str), rl = strlen(repl_str);
-		if (!sel_range(&a, &b)) { if (!ed_find_next()) rep_finish(); else show_state(); return; }
-		t = lv_textarea_get_text(ta);
-		if (byte_of(t, b) - byte_of(t, a) != fl || tf_find(t + byte_of(t, a), fl, 0, find_str, fl, opt_case) != 0) {
-			if (!ed_find_next()) rep_finish(); else show_state();      /* selection is not a match any more */
-			return;
+/* ---- building and drawing the box */
+static void fd_style(void) {
+	int i;
+	for (i = 0; i < fd_n; i++) {
+		fd_item_t *it = &fd_it[i]; int on = i == fd_foc;
+		if (it->id == FI_FIND || it->id == FI_REPBAR) {
+			lv_obj_set_style_border_width(it->obj, on ? 2 : 1, 0);
+			lv_obj_set_style_border_color(it->obj, lv_color_hex(on ? 0x7fb0ff : 0x39465c), 0);
+		} else {
+			lv_obj_set_style_bg_color(it->obj, lv_color_hex(on ? C_SEL : 0x39465c), 0);
+			lv_obj_set_style_bg_opa(it->obj, on ? LV_OPA_COVER : (it->id <= FI_REPL ? LV_OPA_COVER : LV_OPA_TRANSP), 0);
 		}
-		if (!mem_ok(rl * 2 + 8192)) { rep_mode = 0; return; }
-		sel_delete();
-		tap_key = -1;
-		lv_textarea_add_text(ta, repl_str);
-		ed_dirty = 1; rep_done++;
-		if (!ed_find_next()) rep_finish(); else show_state();
-	} else if (k == K_RSOFT) {
-		if (!ed_find_next()) rep_finish(); else show_state();
 	}
 }
+static void fd_chk_text(int id, char *b, size_t n) {
+	int on = id == FI_CASE ? opt_case : id == FI_WORD ? opt_word : opt_all;
+	snprintf(b, n, "%s [%c]", id == FI_CASE ? "Match case" : id == FI_WORD ? "Match word" : "Replace all", on ? 'x' : ' ');
+}
+static lv_obj_t *fd_bar(int x, int y, int w, int h, const char *init, const char *ph) {
+	lv_obj_t *t = lv_textarea_create(fd_box);
+	lv_obj_set_pos(t, x, y); lv_obj_set_size(t, w, h);
+	lv_textarea_set_one_line(t, true);
+	ta_style(t, 0);
+	lv_obj_remove_state(t, LV_STATE_FOCUSED);
+	lv_obj_set_style_bg_color(t, lv_color_hex(0x0a0d12), 0);
+	lv_obj_set_style_pad_all(t, 1, 0);
+	lv_obj_set_style_pad_left(t, 3, 0);
+	lv_obj_set_style_border_width(t, 1, 0);
+	lv_obj_set_style_border_color(t, lv_color_hex(0x39465c), 0);
+	lv_textarea_set_text(t, init);
+	if (ph) { lv_textarea_set_placeholder_text(t, ph); lv_obj_set_style_text_color(t, lv_color_hex(C_DIM), LV_PART_TEXTAREA_PLACEHOLDER); }
+	{ lv_obj_t *l = lv_textarea_get_label(t);
+	  lv_obj_set_style_bg_color(l, lv_color_hex(C_SEL), LV_PART_SELECTED);
+	  lv_obj_set_style_bg_opa(l, LV_OPA_COVER, LV_PART_SELECTED);
+	  lv_obj_set_style_text_color(l, lv_color_hex(0xffffff), LV_PART_SELECTED); }
+	return t;
+}
+static void fd_item(int id, int row, lv_obj_t *obj, lv_obj_t *lab, int cx) {
+	fd_item_t *it = &fd_it[fd_n++];
+	it->id = id; it->row = row; it->obj = obj; it->lab = lab; it->cx = cx;
+}
+static void fd_btn(int id, int row, int x, int y, int w, int h, const char *txt) {
+	lv_obj_t *o = mk_box(fd_box, x, y, w, h, 0x39465c), *l;
+	l = mk_label(o, 0, (h - TCH) / 2, w, 0xffffff);
+	lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+	set_text(l, txt);
+	fd_item(id, row, o, l, x + w / 2);
+}
+static lv_obj_t *fd_caption(int x, int y, const char *txt) {
+	lv_obj_t *l = mk_label(fd_box, x, y, W - 16, 0xdfe6f2);
+	set_text(l, txt);
+	return l;
+}
+static void fd_soft(void);
+static void fd_place(void);
+static void fd_build(int mode) {
+	int pad = 4, gap = 4, rh = TCH + 8, bw = TCH + 10, Wd = W - 8, y = pad, gw, barw, x, row = 0, i, last_y;
+	int ids[3], nids = 0;
+	char b[40];
+	fd_destroy(); fd_mode = mode; fd_n = 0;
+	fd_box = mk_box(scr, 4, 0, Wd, 20, 0x5a6a85);                      /* colours of the scroll bar, slightly see-through */
+	lv_obj_set_style_bg_opa(fd_box, LV_OPA_80, 0);
+	lv_obj_set_style_border_width(fd_box, 1, 0);
+	lv_obj_set_style_border_color(fd_box, lv_color_hex(C_DIM), 0);
+	gw = 2 * bw + gap;
+	if (mode && 7 * TCW + 12 > gw) gw = 7 * TCW + 12;
+	barw = Wd - 2 * pad - gw - gap - 2;
+	if (mode) { fd_caption(pad, y, "Find"); y += TCH + 1; }
+	fd_fbar = fd_bar(pad, y, barw, rh, find_str, mode ? NULL : "Find");
+	fd_item(FI_FIND, row, fd_fbar, NULL, pad + barw / 2);
+	x = Wd - pad - 2 - gw;
+	fd_btn(FI_PREV, row, x, y, (gw - gap) / 2, rh, "^");
+	fd_btn(FI_NEXT, row, x + (gw - gap) / 2 + gap, y, (gw - gap) / 2, rh, "v");
+	y += rh + gap; row++;
+	if (mode) {
+		fd_caption(pad, y, "Replace with"); y += TCH + 1;
+		fd_rbar = fd_bar(pad, y, barw, rh, repl_str, NULL);
+		fd_item(FI_REPBAR, row, fd_rbar, NULL, pad + barw / 2);
+		fd_btn(FI_REPL, row, x, y, gw, rh, "Replace");
+		y += rh + gap; row++;
+	}
+	ids[nids++] = FI_CASE; ids[nids++] = FI_WORD; if (mode) ids[nids++] = FI_ALL;
+	x = pad; last_y = y;
+	for (i = 0; i < nids; i++) {
+		int w, h = TCH + 6; lv_obj_t *o, *l;
+		fd_chk_text(ids[i], b, sizeof b);
+		w = (int)strlen(b) * TCW + 8;
+		if (x + w > Wd - pad && x > pad) { x = pad; y += h + 2; row++; }
+		o = mk_box(fd_box, x, y, w, h, 0x39465c);
+		l = mk_label(o, 4, 3, w - 4, 0xffffff);
+		set_text(l, b);
+		fd_item(ids[i], row, o, l, x + w / 2);
+		x += w + gap; last_y = y;
+	}
+	{ int w = 10 * TCW, h = TCH + 6;                                  /* match counter */
+	  if (x + w > Wd - pad) { x = pad; y += h + 2; }
+	  fd_cnt = mk_label(fd_box, x + 2, y + 3, Wd - x - pad - 2, 0xffffff);
+	  set_text(fd_cnt, fd_stat);
+	  last_y = y; }
+	y = last_y + TCH + 6 + pad;
+	lv_obj_set_height(fd_box, y + 2);
+	fd_foc = 0;
+	fd_style();
+}
+/* put the box on the side away from the highlighted match, so the match stays visible */
+static void fd_place(void) {
+	int bh, top, bot, cy = 0, mid;
+	lv_point_t pt;
+	if (!fd_box) return;
+	lv_obj_update_layout(fd_box);
+	bh = lv_obj_get_height(fd_box);
+	top = ROW_H + 2; bot = H - BAR_H - bh - 2;
+	lv_obj_update_layout(ta);
+	{ lv_obj_t *lab = lv_textarea_get_label(ta);
+	  lv_label_get_letter_pos(lab, lv_textarea_get_cursor_pos(ta), &pt);
+	  cy = lv_obj_get_y(ta) + pt.y - lv_obj_get_scroll_y(ta); }
+	mid = ROW_H + (H - ROW_H - BAR_H) / 2;
+	lv_obj_set_y(fd_box, cy > mid ? top : bot);
+}
+static void fd_soft(void) {
+	const char *c = "";
+	if (fd_n) switch (fd_it[fd_foc].id) {
+	case FI_FIND: case FI_REPBAR: c = "Type"; break;
+	case FI_PREV: case FI_NEXT: c = "Go"; break;
+	case FI_REPL: c = opt_all ? "All" : "Replace"; break;
+	default: c = "Toggle"; break;
+	}
+	soft("Menu", c, "Back");
+}
+/* ---- typing into a bar: uses the ordinary text box handling (state S_INPUT) */
+static void fd_typed(const char *buf);
+static void fd_type(int idx) {
+	lv_obj_t *bar = fd_it[idx].obj; const char *t = lv_textarea_get_text(bar);
+	fd_foc = idx; fd_style();
+	fd_anchor = sel_anchor; fd_typing = 1;
+	sel_anchor = -1; sel_sticky = 0;
+	panel_ta = bar; return_state = S_FIND; on_input = fd_typed;
+	state = S_INPUT; tap_key = -1; tap_mode = 1;
+	lv_obj_add_state(bar, LV_STATE_FOCUSED);
+	if (t[0]) { sel_anchor = 0; lv_textarea_set_cursor_pos(bar, (int)chars_upto(t, strlen(t))); sel_show(); }
+	in_soft();
+}
+static void fd_end_typing(void) {
+	lv_obj_t *bar = panel_ta;
+	if (!fd_typing) return;
+	fd_typing = 0;
+	if (bar) lv_obj_remove_state(bar, LV_STATE_FOCUSED);
+	panel_ta = NULL;
+	sel_anchor = fd_anchor; sel_sticky = 0;
+}
+static void fd_sync_strings(void) {
+	if (fd_fbar) snprintf(find_str, sizeof find_str, "%s", lv_textarea_get_text(fd_fbar));
+	if (fd_rbar) snprintf(repl_str, sizeof repl_str, "%s", lv_textarea_get_text(fd_rbar));
+}
+static void fd_typed(const char *buf) {                      /* OK in a bar */
+	int was_find = fd_it[fd_foc].id == FI_FIND;
+	uint32_t a, b; (void)buf;
+	state = S_FIND;
+	fd_end_typing(); fd_sync_strings();
+	if (was_find && find_str[0]) {
+		if (sel_range(&a, &b)) { lv_textarea_set_cursor_pos(ta, (int)a); sel_anchor = -1; sel_show(); }   /* search from the start of the old match */
+		ed_find_next();
+	}
+	fd_place(); show_state();
+}
+static void fd_close(void) {
+	fd_destroy();
+	state = fd_ret; tap_key = -1;
+	show_state();
+}
+static void fd_open(int mode) {
+	if (state != S_FIND) fd_ret = state;
+	ud_break();
+	if (!fd_box || fd_mode != mode) { fd_stat[0] = 0; fd_build(mode); }
+	state = S_FIND;
+	fd_place();
+	fd_type(FI_FIND);
+}
+static void do_find(void) { fd_open(0); }
+static void do_replace(void) { fd_open(1); }
+static void fd_toggle(int id) {
+	char b[40];
+	if (id == FI_CASE) opt_case = !opt_case; else if (id == FI_WORD) opt_word = !opt_word; else opt_all = !opt_all;
+	fd_chk_text(id, b, sizeof b);
+	set_text(fd_it[fd_foc].lab, b);
+	fd_count();
+}
+static int fd_move(int k) {
+	int i, best = -1, bd = 1 << 30, cur = fd_foc, row = fd_it[cur].row, cx = fd_it[cur].cx;
+	if (k == K_LEFT || k == K_RIGHT) {
+		int n = cur + (k == K_LEFT ? -1 : 1);
+		if (n >= 0 && n < fd_n && fd_it[n].row == row) { fd_foc = n; return 1; }
+		return 0;
+	}
+	row += k == K_UP ? -1 : 1;
+	for (i = 0; i < fd_n; i++) if (fd_it[i].row == row) { int d = abs(fd_it[i].cx - cx); if (d < bd) { bd = d; best = i; } }
+	if (best < 0) return 0;
+	fd_foc = best;
+	return 1;
+}
+static int em_key(int k);
+static void fd_key(int k) {
+	if (em_key(k)) return;
+	if (k == K_RSOFT) { fd_close(); return; }
+	if (k == K_LSOFT) { em_open(); return; }
+	if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN) { fd_move(k); fd_style(); fd_soft(); return; }
+	if (k == K_OK) {
+		switch (fd_it[fd_foc].id) {
+		case FI_FIND: case FI_REPBAR: fd_type(fd_foc); return;
+		case FI_PREV: ed_find_prev(); fd_place(); break;
+		case FI_NEXT: ed_find_next(); fd_place(); break;
+		case FI_REPL: fd_replace(); if (!ta) return; fd_place(); break;
+		default: fd_toggle(fd_it[fd_foc].id); break;
+		}
+		fd_soft();
+	}
+}
+static void exit_discard_yes(void);
 static void editor_menu_pick(int idx) {
 	int which = em_id[idx];
-	em_close();
+	em_close(); ud_break();
 	switch (which) {
 	case E_SAVE: if (ed_save()) { snprintf(note, sizeof note, "saved"); } ed_info(); break;
 	case E_SAVEEXIT: if (ed_save()) ed_close(); break;
-	case E_EXIT: ed_close(); break;
+	case E_EXIT: if (ed_dirty && !ed_ro) ask("Exit and lose the unsaved changes?", exit_discard_yes); else ed_close(); break;
 	case E_TOP: ed_goto(0); break;
 	case E_BOTTOM: ed_goto(1); break;
 	case E_WRAP: wrap = !wrap; wrap_user = wrap; cfg_save(); apply_wrap(); break;
@@ -1618,6 +1943,8 @@ static void editor_menu_pick(int idx) {
 	case E_CUT: tx_copy(1); break;
 	case E_PASTE: tx_paste(); break;
 	case E_SELALL: tx_selall(); break;
+	case E_UNDO: ed_undo(0); ed_info(); return;
+	case E_REDO: ed_undo(1); ed_info(); return;
 	case E_CLIPH: clip_open(); return;
 	case E_FIND: do_find(); return;
 	case E_FINDNEXT: ed_find_next(); break;
@@ -1638,6 +1965,7 @@ static void editor_menu_pick(int idx) {
 	ed_info();
 }
 static void exit_confirm_yes(void) { /* save and close */ panel_close(); state = S_EDIT; if (ed_save()) ed_close(); }
+static void exit_discard_yes(void) { panel_close(); state = S_EDIT; ed_close(); }
 
 /* cursor movement with optional selection (call key held, or select mode toggled by tapping it) */
 static int text_nav(int k) {
@@ -1665,22 +1993,25 @@ static int text_nav(int k) {
 	if (ext) sel_show();
 	return 1;
 }
+/* keys for the menu while it is open; returns 1 if it took the key */
+static int em_key(int k) {
+	if (!emenu_open) return 0;
+	if (lbox_key(&emenu, k)) return 1;
+	if (k == K_OK || k == K_LSOFT) editor_menu_pick(emenu.sel);
+	else if (k == K_RSOFT) em_close();
+	return 1;
+}
 static void text_key(int k) {
 	uint32_t a, b; int ch;
-	if (emenu_open) {
-		if (lbox_key(&emenu, k)) return;
-		if (k == K_OK || k == K_LSOFT) editor_menu_pick(emenu.sel);
-		else if (k == K_RSOFT) em_close();
-		return;
-	}
-	if (rep_mode && state == S_EDIT) { rpl_key(k); if (ta) ed_info(); return; }
+	if (em_key(k)) return;
+	if (shift_held && state == S_EDIT && (k == K_STAR || k == K_HASH)) { ud_break(); ed_undo(k == K_HASH); ed_info(); return; }      /* Dial+Star undo, Dial+Hash redo */
 	if (shift_held && (k == K_LSOFT || k == K_RSOFT || k == K_OK)) {     /* shift shortcuts */
 		if (k == K_LSOFT) tx_copy(0);
 		else if (k == K_RSOFT && state == S_EDIT) tx_copy(1);
 		else if (k == K_OK && state == S_EDIT) tx_paste();
 		ed_info(); return;
 	}
-	if (text_nav(k)) { ed_info(); return; }
+	if (text_nav(k)) { ud_break(); ed_info(); return; }
 	if (state == S_VIEW) {
 		if (k == '1') ed_goto(0);
 		else if (k == '7') ed_goto(1);
@@ -1697,7 +2028,7 @@ static void text_key(int k) {
 		if (sel_range(&a, &b)) { sel_delete(); tap_key = -1; } else if (sel_anchor >= 0) sel_clear();
 	}
 	if ((k == K_OK || k == K_STAR || (k >= '0' && k <= '9')) && !mem_ok(8192)) return;
-	if (k == K_OK) { tap_key = -1; lv_textarea_add_char(ta, '\n'); ed_dirty = 1; ed_info(); return; }
+	if (k == K_OK) { tap_key = -1; ed_ins("\n"); ed_dirty = 1; ed_info(); return; }
 	if (ta_key(ta, k, &ch)) { if (ch) ed_dirty = 1; ed_info(); }
 }
 
@@ -1817,7 +2148,6 @@ static void handle_key(int k) {
 		int ch, has_sel, mv; uint32_t a, b;
 		k = dpad_xlate(k);
 		if (tap_mode == 4 && k >= '0' && k <= '9') break;      /* D-pad mode: other digits do nothing */
-		if (fp_mode && fp_key(k)) break;
 		has_sel = sel_range(&a, &b);
 		if (shift_held && (k == K_LSOFT || k == K_RSOFT || k == K_OK)) {      /* call key + soft keys: copy / cut / paste */
 			if (k == K_LSOFT) in_copy(0); else if (k == K_RSOFT) in_copy(1); else in_paste();
@@ -1855,6 +2185,7 @@ static void handle_key(int k) {
 		else if (k == K_RSOFT) panel_done();
 		break;
 	case S_CLIP: clip_key(k); break;
+	case S_FIND: fd_key(k); break;
 	case S_HELP: help_key(k); break;
 	case S_CKMENU: case S_CKRES: ck_key(k); break;
 	case S_TOMENU: to_key(k); break;
