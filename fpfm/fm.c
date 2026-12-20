@@ -108,7 +108,7 @@ static lv_display_t *disp;
 static const lv_font_t *FONT;
 static lv_obj_t *scr, *title, *softl, *softr, *softc, *body;
 
-enum { S_LIST, S_MENU, S_VIEW, S_EDIT, S_INPUT, S_CONFIRM, S_MSG, S_HELP, S_CKMENU, S_CKRES, S_TOMENU, S_CHOICE, S_CLIP, S_FIND };
+enum { S_LIST, S_MENU, S_VIEW, S_EDIT, S_INPUT, S_CONFIRM, S_MSG, S_HELP, S_CKMENU, S_CKRES, S_TOMENU, S_CHOICE, S_CLIP, S_FIND, S_CLIPV, S_SYMS };
 static int state, prev_state;
 static char cwd[512] = "/";
 static fs_ent *ents; static int nent, sel, top;
@@ -1092,11 +1092,12 @@ static const char help_text[] =
 "VIEWER\n"
 "1 / 7: top / bottom. 3: find. OK: copy selection, or close. Menu: Find, Find next, Edit this file.\n\n"
 "FIND AND REPLACE\n"
-"Menu > Find: type the text and press OK; the first match after the cursor is selected, and Find next (menu) continues from there, wrapping to the top. The box keeps the last search text, already selected, so just start typing to replace it. Upper and lower case are treated the same.\n"
-"Menu > Find and replace (editor): type what to find, then what to put instead (empty deletes it). In both boxes Up switches Match case, and in the replace boxes Down switches Replace all. Without Replace all the first match is selected and the bar shows Replace / Skip: left soft replaces it and goes on, right soft skips it, OK stops. With Replace all the count is shown and you confirm. The bar shows the position as 2 of 5. Save to keep the changes, or Exit without saving to throw them away.\n\n"
+"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, ^ (previous match), v (next match) and the options Match case and Match word. The box opens in typing mode with the last search selected; type, then press OK to search. The position is shown as 2 of 5. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on ^ or v jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. Menu > Find next continues from the cursor.\n"
+"FIND AND REPLACE (editor): the same box with a second bar and a Replace button. Replace changes only the highlighted match and moves on to the next, so you can go one by one, skip with v, or stop any time with Back. Tick Replace all to change every match at once (one undo step).\n\n"
 "UNDO AND REDO (editor)\nDial + Star = undo, Dial + Hash = redo, or Menu > Undo / Redo. Typing, deleting, paste, cut and replace are all undone step by step (typing a word counts as one step; a pause or moving the cursor starts a new step). The last 192 KB of changes are kept; the history is cleared when the file is closed.\n\n"
+"SYMBOLS (editor and text boxes): hold key 1 or * to get a grid of its symbols. D-pad moves, OK inserts, Back cancels.\n\nWhile Dial is held the soft keys show the shortcuts: Copy, Paste, Cut.\n\n"
 "CLIPBOARD HISTORY\n"
-"Menu > Clipboard history (file manager, viewer and editor) lists the last 20 copied texts, newest first. OK moves the selected one to the top, which makes it the text that Paste inserts. Left soft deletes it at once, right soft goes back. Copying the same text again just moves it up. When 20 are stored you are asked whether to replace the oldest one; if not, the copy can still be pasted once. If the history memory is full you get a warning.\n\n"
+"Menu > Clipboard history (file manager, viewer and editor) lists the last 20 copied texts, newest first. OK moves the selected one to the top, which makes it the text that Paste inserts. Left soft deletes it at once, right soft goes back. Hold OK on an entry to preview it. Copying the same text again just moves it up. When 20 are stored you are asked whether to replace the oldest one; if not, the copy can still be pasted once. If the history memory is full you get a warning.\n\n"
 "Files over 128K open with word wrap off, because wrapping huge text is slow. If memory runs out the file is closed and unsaved changes go to NAME.recovered.\n";
 
 static lv_obj_t *hta; static int help_prev;
@@ -1382,6 +1383,76 @@ static void clip_key(int k) {
 		lbox_free(&chl);
 		clip_build(0);
 	}
+}
+
+
+/* ---- long press on a Clipboard history entry: mini viewer */
+static void clip_preview(void) {
+	static char b[4200]; const char *t = ch_t[chl.sel]; int n = ch_l[chl.sel], k = n < 4000 ? n : 4000;
+	if (k < n) while (k > 0 && ((unsigned char)t[k] & 0xC0) == 0x80) k--;
+	memcpy(b, t, k); b[k] = 0;
+	if (k < n) snprintf(b + k, sizeof b - k, "\n[... %d more bytes]", n - k);
+	panel_close();
+	panel_open(b, 0, NULL);
+	state = S_CLIPV; soft("", "Up/Down", "Back");
+}
+static void clipv_key(int k) {
+	if (panel_scroll(k)) return;
+	if (k == K_RSOFT || k == K_OK || k == K_LSOFT) { panel_close(); state = S_CLIP; show_state(); }
+}
+
+/* ---- long press on key 1 or *: grid of the symbols of that key */
+static void sel_delete(void);
+static lv_obj_t *sy_box, *sy_hl, *sy_lab[40]; static const char *sy_set; static int sy_n, sy_cols, sy_rows, sy_sel, sy_cw, sy_ch, sy_ret;
+static void sy_place(void) {
+	lv_obj_set_pos(sy_hl, 4 + (sy_sel % sy_cols) * sy_cw, 4 + (sy_sel / sy_cols) * sy_ch);
+}
+static void sym_open(int code) {
+	int i, maxc, bw, bh;
+	sy_set = code == K_STAR ? sym_tab : tap_tab[1]; sy_n = (int)strlen(sy_set); if (sy_n > 40) sy_n = 40;
+	sy_cw = 2 * TCW + 6; sy_ch = TROW + 6;
+	maxc = (W - 24) / sy_cw; if (maxc > 8) maxc = 8;
+	sy_rows = (sy_n + maxc - 1) / maxc; sy_cols = (sy_n + sy_rows - 1) / sy_rows;
+	bw = sy_cols * sy_cw + 8; bh = sy_rows * sy_ch + 8;
+	sy_box = mk_box(scr, (W - bw) / 2, ROW_H + (H - ROW_H - BAR_H - bh) / 2, bw, bh, C_PANEL);
+	lv_obj_set_style_border_width(sy_box, 1, 0);
+	lv_obj_set_style_border_color(sy_box, lv_color_hex(C_SEL), 0);
+	sy_hl = mk_box(sy_box, 0, 0, sy_cw, sy_ch, C_SEL);
+	for (i = 0; i < sy_n; i++) {
+		char c[2] = { sy_set[i], 0 };
+		sy_lab[i] = mk_label(sy_box, 4 + (i % sy_cols) * sy_cw, 4 + (i / sy_cols) * sy_ch + 3, sy_cw, C_TXT);
+		lv_obj_set_style_text_align(sy_lab[i], LV_TEXT_ALIGN_CENTER, 0);
+		set_text(sy_lab[i], c);
+	}
+	sy_sel = 0; sy_place();
+	sy_ret = state; state = S_SYMS; soft("Insert", "", "Cancel");
+}
+static void sym_close(void) { lv_obj_delete(sy_box); sy_box = sy_hl = NULL; state = sy_ret; }
+static void sym_key(int k) {
+	if (k == K_LEFT && sy_sel > 0) sy_sel--;
+	else if (k == K_RIGHT && sy_sel < sy_n - 1) sy_sel++;
+	else if (k == K_UP && sy_sel >= sy_cols) sy_sel -= sy_cols;
+	else if (k == K_DOWN && sy_sel + sy_cols < sy_n) sy_sel += sy_cols;
+	else if (k == K_DOWN && sy_sel / sy_cols < sy_rows - 1) sy_sel = sy_n - 1;
+	else if (k == K_RSOFT) { sym_close(); show_state(); if (state == S_INPUT) in_soft(); return; }
+	else if (k == K_OK || k == K_LSOFT) {
+		int c = (unsigned char)sy_set[sy_sel], ch;
+		(void)ch;
+		sym_close();
+		tap_key = -1;
+		if (state == S_EDIT) {
+			uint32_t a, b;
+			if (!mem_ok(8192)) { show_state(); return; }
+			if (sel_range(&a, &b)) sel_delete(); else if (sel_anchor >= 0) sel_clear();
+			ta_add(ta, c); ed_dirty = 1; show_state();
+		} else if (state == S_INPUT) {
+			uint32_t a, b;
+			if (sel_range(&a, &b)) in_seldel(); else if (sel_anchor >= 0 && !sel_sticky) sel_clear();
+			ta_add(panel_ta, c); in_soft();
+		}
+		return;
+	}
+	sy_place();
 }
 
 enum { M_OPEN, M_VIEW, M_EDIT, M_NEWFILE, M_NEWDIR, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_INFO, M_EXIT, M_CKSUM, M_MEM, M_HELP, M_PLAY, M_TIMEOUT, M_MULTI, M_SELALL, M_SELNONE, M_ENDSEL, M_CLIPH };
@@ -2185,6 +2256,8 @@ static void handle_key(int k) {
 		else if (k == K_RSOFT) panel_done();
 		break;
 	case S_CLIP: clip_key(k); break;
+	case S_CLIPV: clipv_key(k); break;
+	case S_SYMS: sym_key(k); break;
 	case S_FIND: fd_key(k); break;
 	case S_HELP: help_key(k); break;
 	case S_CKMENU: case S_CKRES: ck_key(k); break;
@@ -2201,7 +2274,7 @@ static void handle_key(int k) {
 
 /* ---------------------------------------------------------------- key events: call key = Shift, auto-repeat */
 static int rep_key; static uint32_t rep_next, rep_t0;
-static int lp_armed; static uint32_t lp_t0;
+static int lp_armed, sym_armed; static uint32_t lp_t0;
 #define LP_MS 600
 static int rep_ok(int k) {
 	k = dpad_xlate(k);
@@ -2209,11 +2282,35 @@ static int rep_ok(int k) {
 	if (k == K_RSOFT && (state == S_EDIT || state == S_INPUT) && !emenu_open) return 1;
 	return 0;
 }
+/* while the call key is held, the soft keys show the shortcuts it gives: Copy / Paste / Cut */
+static void shift_labels(int on) {
+	if (emenu_open || (state != S_VIEW && state != S_EDIT && state != S_INPUT)) return;
+	if (on) {
+		if (state == S_VIEW) soft("Copy", "", "");
+		else soft("Copy", "Paste", "Cut");
+		lv_obj_set_style_text_color(softl, lv_color_hex(C_DIR), 0);
+		lv_obj_set_style_text_color(softc, lv_color_hex(C_DIR), 0);
+		lv_obj_set_style_text_color(softr, lv_color_hex(C_DIR), 0);
+	} else {
+		lv_obj_set_style_text_color(softl, lv_color_hex(0xffffff), 0);
+		lv_obj_set_style_text_color(softc, lv_color_hex(C_DIM), 0);
+		lv_obj_set_style_text_color(softr, lv_color_hex(0xffffff), 0);
+		if (state == S_INPUT) in_soft(); else show_state();
+	}
+}
+static void key_press(int code) {
+	if (shift_held) shift_used = 1;
+	lastkey = code;
+	handle_key(code);
+	if (rep_ok(code)) { rep_key = code; rep_t0 = plat_ms(); rep_next = rep_t0 + 450; }
+	else rep_key = 0;
+}
 static void on_key(int code, int down) {
 	if (code == K_DIAL) {
-		if (down) { shift_held = 1; shift_used = 0; }
+		if (down) { shift_held = 1; shift_used = 0; shift_labels(1); }
 		else {
 			shift_held = 0;
+			shift_labels(0);
 			/* a lone tap toggles select mode: move the cursor to extend the selection */
 			if (!shift_used && (state == S_VIEW || state == S_EDIT || state == S_INPUT) && !emenu_open) {
 				if (sel_anchor >= 0 || sel_sticky) sel_clear();
@@ -2224,18 +2321,18 @@ static void on_key(int code, int down) {
 		}
 		return;
 	}
-	if (code == K_OK && state == S_LIST) {      /* OK acts on release, so a long press can start multi-select instead */
+	if ((code == '1' || code == K_STAR) && (state == S_EDIT || state == S_INPUT) && !emenu_open && !shift_held
+			&& !(code == '1' && tap_mode >= 3)) {      /* symbol keys act on release, so a long press can open the symbol grid */
+		if (down) { sym_armed = code; lp_t0 = plat_ms(); return; }
+		if (sym_armed == code) { sym_armed = 0; key_press(code); return; }
+	}
+	if (code == K_OK && (state == S_LIST || state == S_CLIP)) {      /* OK acts on release, so a long press can start multi-select / preview */
 		if (down) { lp_armed = 1; lp_t0 = plat_ms(); }
 		else if (lp_armed) { lp_armed = 0; handle_key(K_OK); }
 		return;
 	}
-	if (down) {
-		if (shift_held) shift_used = 1;
-		lastkey = code;
-		handle_key(code);
-		if (rep_ok(code)) { rep_key = code; rep_t0 = plat_ms(); rep_next = rep_t0 + 450; }
-		else rep_key = 0;
-	} else if (code == rep_key) rep_key = 0;
+	if (down) key_press(code);
+	else if (code == rep_key) rep_key = 0;
 }
 
 /* ---------------------------------------------------------------- lvgl glue */
@@ -2291,6 +2388,11 @@ int fm_run(const char *start_dir) {
 		}
 		now = plat_ms();
 		marq_tick(now);
+		if (sym_armed && now - lp_t0 >= LP_MS) {
+			int c = sym_armed; sym_armed = 0; got = 1;
+			if (state == S_EDIT || state == S_INPUT) sym_open(c);
+		}
+		if (lp_armed && state == S_CLIP && now - lp_t0 >= LP_MS) { lp_armed = 0; got = 1; clip_preview(); }
 		if (lp_armed && state == S_LIST && now - lp_t0 >= LP_MS) {      /* long press on OK: start multi-select */
 			lp_armed = 0; got = 1;
 			if (!multi && nent) { multi = 1; marks[flist.sel] = 1; lbox_draw(&flist); show_state(); }
