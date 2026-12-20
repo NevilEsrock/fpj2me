@@ -108,7 +108,7 @@ static lv_display_t *disp;
 static const lv_font_t *FONT;
 static lv_obj_t *scr, *title, *softl, *softr, *softc, *body;
 
-enum { S_LIST, S_MENU, S_VIEW, S_EDIT, S_INPUT, S_CONFIRM, S_MSG, S_HELP, S_CKMENU, S_CKRES, S_TOMENU, S_CHOICE };
+enum { S_LIST, S_MENU, S_VIEW, S_EDIT, S_INPUT, S_CONFIRM, S_MSG, S_HELP, S_CKMENU, S_CKRES, S_TOMENU, S_CHOICE, S_CLIP };
 static int state, prev_state;
 static char cwd[512] = "/";
 static fs_ent *ents; static int nent, sel, top;
@@ -391,6 +391,8 @@ static int ed_eol, ed_dirty, ed_ro, ed_bom; /* ed_eol: 0 LF, 1 CRLF, 2 CR */
 static const char *eol_name[] = { "LF", "CRLF", "CR" };
 static char pending_edit[128];
 static char find_str[64], repl_str[64];
+static int rep_mode;                       /* one-by-one replace running */
+static char pos_note[24];                  /* "2 of 5" for the status bar */
 
 static void ta_style(lv_obj_t *t, int ro) {
 	lv_obj_set_style_text_font(t, &tfont, 0);
@@ -457,11 +459,13 @@ static void ed_info(void) {
 	snprintf(b, sizeof b, "%u:%u %s", (unsigned)line, (unsigned)col, eol_name[ed_eol]);
 	set_text(titler, b);
 	if (note[0]) { snprintf(b, sizeof b, "%s", note); note[0] = 0; }
+	else if (rep_mode && state == S_EDIT) snprintf(b, sizeof b, "%s", pos_note);
 	else if (sel_range(&a, &e)) snprintf(b, sizeof b, "SEL %u", (unsigned)(e - a));
 	else if (sel_sticky) snprintf(b, sizeof b, "SELECT");
 	else if (state == S_EDIT) snprintf(b, sizeof b, "%s", mode_name[tap_mode]);
 	else b[0] = 0;
 	set_text(softc, b);
+	if (rep_mode && state == S_EDIT) { set_text(softl, "Replace"); set_text(softr, "Skip"); }
 }
 static void prog_show(const char *text, int pct);
 static void prog_close(void);
@@ -565,7 +569,7 @@ static int mem_ok(size_t extra) {
 	return 0;
 }
 static void ed_close(void) {
-	lv_obj_delete(ta); ta = NULL; sel_anchor = -1; sel_sticky = 0; title_plain();
+	lv_obj_delete(ta); ta = NULL; sel_anchor = -1; sel_sticky = 0; rep_mode = 0; title_plain();
 	lv_obj_remove_flag(flist.box, LV_OBJ_FLAG_HIDDEN);
 	state = S_LIST;
 	{ char keep[128]; snprintf(keep, sizeof keep, "%s", ed_name); reload(keep); }
@@ -588,8 +592,11 @@ static void panel_open(const char *text, int input, const char *init) {
 	set_text(panel_lab, text);
 	panel_ta = NULL;
 	if (input) {
+		int ty = 2 * TCH + 8;
+		lv_obj_update_layout(panel);
+		if (lv_obj_get_height(panel_lab) > 2 * TCH) { ty = lv_obj_get_height(panel_lab) + 8; ph = ty + TCH + 14 + 22; lv_obj_set_height(panel, ph); }
 		panel_ta = lv_textarea_create(panel);
-		lv_obj_set_pos(panel_ta, 4, 2 * TCH + 8); lv_obj_set_size(panel_ta, W - 32, TCH + 14);
+		lv_obj_set_pos(panel_ta, 4, ty); lv_obj_set_size(panel_ta, W - 32, TCH + 14);
 		lv_textarea_set_one_line(panel_ta, true);
 		ta_style(panel_ta, 0);
 		lv_obj_set_style_bg_color(panel_ta, lv_color_hex(0x0a0d12), 0);
@@ -626,10 +633,10 @@ static int panel_scroll(int k) {
 	lv_obj_scroll_by(panel, 0, d, LV_ANIM_OFF);
 	return 1;
 }
-static lv_obj_t *pbar;
+static lv_obj_t *pbar; static int fp_mode;      /* fp_mode: see the find / replace boxes */
 static void panel_close(void) {
 	if (panel) lv_obj_delete(panel);
-	panel = panel_lab = panel_ta = NULL; pbar = NULL;
+	panel = panel_lab = panel_ta = NULL; pbar = NULL; fp_mode = 0;
 }
 /* modal progress/loading panel: text + optional bar (pct < 0 = no bar); safe to call repeatedly */
 static void prog_show(const char *text, int pct) {
@@ -667,6 +674,75 @@ static void ask(const char *text, void (*yes)(void)) {
 	on_confirm = yes; state = S_CONFIRM;
 	soft("Yes", "", "No");
 }
+/* ---------------------------------------------------------------- clipboard history
+ * Up to CH_MAX copied texts, newest first (entry 0 is what Paste inserts).  The history is
+ * kept in memory only.  A copy that does not fit (20 entries, or the memory limit) can
+ * still be pasted once; it just is not kept in the history. */
+#define CH_MAX 20
+#define CH_BYTES (256 * 1024)
+static char *ch_t[CH_MAX]; static size_t ch_l[CH_MAX], ch_bytes; static int ch_n;
+static char *ch_pend; static size_t ch_pend_n;
+static int clip_use(const char *s, size_t n) {         /* make s the pasteable clipboard */
+	char *p = malloc(n + 1);
+	if (!p) return 0;
+	memcpy(p, s, n); p[n] = 0;
+	free(tclip); tclip = p; tclip_n = n;
+	return 1;
+}
+static int ch_find(const char *s, size_t n) {
+	int i;
+	for (i = 0; i < ch_n; i++) if (ch_l[i] == n && !memcmp(ch_t[i], s, n)) return i;
+	return -1;
+}
+static void ch_top(int i) {
+	char *t = ch_t[i]; size_t l = ch_l[i];
+	memmove(ch_t + 1, ch_t, i * sizeof ch_t[0]); memmove(ch_l + 1, ch_l, i * sizeof ch_l[0]);
+	ch_t[0] = t; ch_l[0] = l;
+}
+static void ch_del(int i) {
+	free(ch_t[i]); ch_bytes -= ch_l[i];
+	memmove(ch_t + i, ch_t + i + 1, (ch_n - i - 1) * sizeof ch_t[0]);
+	memmove(ch_l + i, ch_l + i + 1, (ch_n - i - 1) * sizeof ch_l[0]);
+	ch_n--;
+}
+/* add as newest entry; 0 if the memory limit stops it */
+static int ch_add(const char *s, size_t n) {
+	uint32_t tot, fr, big; char *p;
+	if (ch_bytes + n > CH_BYTES) return 0;
+	plat_meminfo(&tot, &fr, &big);
+	if (big < n + 128 * 1024) return 0;
+	p = malloc(n + 1);
+	if (!p) return 0;
+	memcpy(p, s, n); p[n] = 0;
+	memmove(ch_t + 1, ch_t, ch_n * sizeof ch_t[0]); memmove(ch_l + 1, ch_l, ch_n * sizeof ch_l[0]);
+	ch_t[0] = p; ch_l[0] = n; ch_n++; ch_bytes += n;
+	return 1;
+}
+static void ch_mem_warn(void) {
+	msg("Clipboard history memory is full. The copy can be pasted, but is not kept in the history. Delete older entries in Clipboard history.", NULL);
+}
+static void ch_full_yes(void) {
+	panel_close(); state = return_state;
+	ch_del(ch_n - 1);
+	if (ch_pend) { if (!ch_add(ch_pend, ch_pend_n)) ch_mem_warn(); free(ch_pend); ch_pend = NULL; }
+	if (state != S_MSG) show_state();
+}
+/* keep a copy in the history (ui = 0: inside a text box, where no dialog can be shown) */
+static void ch_record(const char *s, size_t n, int ui) {
+	int i;
+	if (!n) return;
+	if ((i = ch_find(s, n)) >= 0) { if (i) ch_top(i); return; }
+	if (ch_n >= CH_MAX) {
+		if (!ui) return;
+		free(ch_pend); ch_pend = malloc(n + 1);
+		if (!ch_pend) return;
+		memcpy(ch_pend, s, n); ch_pend[n] = 0; ch_pend_n = n;
+		ask("Clipboard history is full (20). Replace the oldest entry with this copy? No: it can be pasted once, but is not kept.", ch_full_yes);
+		return;
+	}
+	if (!ch_add(s, n) && ui) ch_mem_warn();
+}
+
 /* soft keys of a text-entry box: Copy/Cut while text is selected, Del turns into Back when the box is empty */
 static void in_soft(void) {
 	uint32_t a, b; char c[16];
@@ -685,9 +761,8 @@ static void in_copy(int cut) {
 	if (!sel_range(&a, &b)) { a = 0; b = chars_upto(t, strlen(t)); }     /* nothing selected: the whole text */
 	bs = byte_of(t, a); be = byte_of(t, b);
 	if (be == bs) return;
-	free(tclip); tclip = malloc(be - bs + 1);
-	if (!tclip) { tclip_n = 0; return; }
-	memcpy(tclip, t + bs, be - bs); tclip[be - bs] = 0; tclip_n = be - bs;
+	if (!clip_use(t + bs, be - bs)) return;
+	ch_record(tclip, tclip_n, 0);
 	if (cut) { if (!sel_range(&a, &b)) { sel_anchor = 0; lv_textarea_set_cursor_pos(panel_ta, (int)b); } in_seldel(); }
 	else { sel_clear(); lv_textarea_set_cursor_pos(panel_ta, (int)b); }
 }
@@ -883,7 +958,9 @@ static const char help_text[] =
 "1 / 7: top / bottom. 3: find. OK: copy selection, or close. Menu: Find, Find next, Edit this file.\n\n"
 "FIND AND REPLACE\n"
 "Menu > Find: type the text and press OK; the first match after the cursor is selected, and Find next (menu) continues from there, wrapping to the top. The box keeps the last search text, already selected, so just start typing to replace it. Upper and lower case are treated the same.\n"
-"Menu > Find and replace (editor): type what to find, then what to put instead (empty deletes it), then confirm. All matches are replaced at once; the count is shown first. Save to keep it, or Exit without saving to throw it away.\n\n"
+"Menu > Find and replace (editor): type what to find, then what to put instead (empty deletes it). In both boxes Up switches Match case, and in the replace boxes Down switches Replace all. Without Replace all the first match is selected and the bar shows Replace / Skip: left soft replaces it and goes on, right soft skips it, OK stops. With Replace all the count is shown and you confirm. The bar shows the position as 2 of 5. Save to keep the changes, or Exit without saving to throw them away.\n\n"
+"CLIPBOARD HISTORY\n"
+"Menu > Clipboard history (file manager, viewer and editor) lists the last 20 copied texts, newest first. OK moves the selected one to the top, which makes it the text that Paste inserts. Left soft deletes it at once, right soft goes back. Copying the same text again just moves it up. When 20 are stored you are asked whether to replace the oldest one; if not, the copy can still be pasted once. If the history memory is full you get a warning.\n\n"
 "Files over 128K open with word wrap off, because wrapping huge text is slow. If memory runs out the file is closed and unsaved changes go to NAME.recovered.\n";
 
 static lv_obj_t *hta; static int help_prev;
@@ -1017,11 +1094,10 @@ static void ck_key(int k) {
 	} else if (state == S_CKRES) {
 		if (panel_scroll(k)) return;
 		if (k == K_LSOFT) {
-			free(tclip); tclip = malloc(strlen(ck_hex) + 1);
-			if (tclip) { strcpy(tclip, ck_hex); tclip_n = strlen(ck_hex); }
-			else tclip_n = 0;
+			if (!clip_use(ck_hex, strlen(ck_hex))) { free(tclip); tclip = NULL; tclip_n = 0; }
 			snprintf(status, sizeof status, "hash copied");
 			panel_close(); state = S_LIST; show_state();
+			ch_record(tclip, tclip_n, 1);
 		} else if (k == K_RSOFT || k == K_OK) { panel_close(); state = S_LIST; show_state(); }
 	}
 }
@@ -1122,9 +1198,59 @@ static void to_key(int k) {
 }
 
 /* ---------------------------------------------------------------- menu */
-enum { M_OPEN, M_VIEW, M_EDIT, M_NEWFILE, M_NEWDIR, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_INFO, M_EXIT, M_CKSUM, M_MEM, M_HELP, M_PLAY, M_TIMEOUT, M_MULTI, M_SELALL, M_SELNONE, M_ENDSEL };
+/* ---- Clipboard history screen: Delete / Use (move to top and make it the clipboard) / Back */
+static lbox_t chl; static int chl_ret;
+static const char *chl_text(void *ctx, int i, uint32_t *col) {
+	static char b[160]; int cols = POPW / TCW - 1, o, nc; const char *t = ch_t[i]; (void)ctx; (void)col;
+	o = snprintf(b, sizeof b, "%d ", i + 1);
+	nc = o;                                              /* characters used so far */
+	while (*t && *t != '\n' && *t != '\r' && o < (int)sizeof b - 8) {
+		int len = 1;                                     /* one UTF-8 character */
+		while ((t[len] & 0xC0) == 0x80) len++;
+		if (nc >= cols - 1 && t[len] && t[len] != '\n' && t[len] != '\r') { b[o++] = '~'; break; }
+		if (*t == '\t') b[o++] = ' '; else { memcpy(b + o, t, len); o += len; }
+		t += len; nc++;
+	}
+	b[o] = 0;
+	return b;
+}
+static void clip_build(int sel) {
+	int n = ch_n, r = fit_rows(n);
+	lbox_init(&chl, scr, POPX, (H - r * ROW_H) / 2 - 10, POPW, r);
+	lv_obj_set_style_bg_color(chl.box, lv_color_hex(C_PANEL), 0);
+	lv_obj_set_style_border_width(chl.box, 1, 0);
+	lv_obj_set_style_border_color(chl.box, lv_color_hex(C_SEL), 0);
+	chl.n = n; chl.text = chl_text; chl.sel = sel < n ? sel : n - 1; chl.top = 0;
+	lbox_draw(&chl);
+}
+static void clip_open(void) {
+	if (!ch_n) { msg("Clipboard history is empty", NULL); return; }
+	chl_ret = state;
+	clip_build(0);
+	state = S_CLIP; show_state();
+}
+static void clip_key(int k) {
+	if (lbox_key(&chl, k)) return;
+	if (k == K_RSOFT) { lbox_free(&chl); state = chl_ret; show_state(); return; }
+	if (k == K_LSOFT) {                                  /* delete, no question asked */
+		int i = chl.sel;
+		ch_del(i);
+		lbox_free(&chl);
+		if (i == 0) { if (ch_n) clip_use(ch_t[0], ch_l[0]); else { free(tclip); tclip = NULL; tclip_n = 0; } }
+		if (!ch_n) { state = chl_ret; show_state(); return; }
+		clip_build(i);
+	} else if (k == K_OK) {                              /* move to the top = last copied */
+		int i = chl.sel;
+		if (i) ch_top(i);
+		clip_use(ch_t[0], ch_l[0]);
+		lbox_free(&chl);
+		clip_build(0);
+	}
+}
+
+enum { M_OPEN, M_VIEW, M_EDIT, M_NEWFILE, M_NEWDIR, M_COPY, M_CUT, M_PASTE, M_RENAME, M_DELETE, M_INFO, M_EXIT, M_CKSUM, M_MEM, M_HELP, M_PLAY, M_TIMEOUT, M_MULTI, M_SELALL, M_SELNONE, M_ENDSEL, M_CLIPH };
 static const char *menu_name[] = { "Open", "View as text", "Edit as text", "New text file", "New folder",
-	"Copy", "Cut", "Paste here", "Rename", "Delete", "Properties", "Exit", "Checksum...", "System stats", "Help", "Play / show", "", "Select multiple", "Select all", "Deselect all", "Exit select mode" };
+	"Copy", "Cut", "Paste here", "Rename", "Delete", "Properties", "Exit", "Checksum...", "System stats", "Help", "Play / show", "", "Select multiple", "Select all", "Deselect all", "Exit select mode", "Clipboard history" };
 static int menu_id[20], menu_n;
 static const char *menu_text(void *ctx, int i, uint32_t *col) { static char b[32]; (void)ctx; (void)col; if (menu_id[i] == M_TIMEOUT) return "Settings"; return menu_name[menu_id[i]]; }
 static void menu_open(void) {
@@ -1140,6 +1266,7 @@ static void menu_open(void) {
 	menu_id[n++] = M_NEWFILE; menu_id[n++] = M_NEWDIR;
 	if (e) { menu_id[n++] = M_COPY; menu_id[n++] = M_CUT; }
 	if (clip_n) menu_id[n++] = M_PASTE;
+	menu_id[n++] = M_CLIPH;
 	if (e) menu_id[n++] = M_MULTI;
 	if (e) { menu_id[n++] = M_RENAME; menu_id[n++] = M_DELETE; menu_id[n++] = M_INFO; }
 	if (e && !e->dir) menu_id[n++] = M_CKSUM;
@@ -1191,6 +1318,7 @@ static void menu_pick(int id) {
 	case M_SELNONE: { int i; for (i = 0; i < nent; i++) marks[i] = 0; lbox_draw(&flist); } break;
 	case M_ENDSEL: multi = 0; lbox_draw(&flist); break;
 	case M_PASTE: do_paste(); break;
+	case M_CLIPH: show_state(); clip_open(); return;
 	case M_RENAME: if (e) { show_state(); prompt("Rename to:", e->name, do_rename_cb); return; } break;
 	case M_DELETE: if (multi) {
 		int i, ro = 0, c = marked_count(); char q[96];
@@ -1230,6 +1358,7 @@ static void show_state(void) {
 		else soft("Menu", b, cwd[1] ? "Back" : "Exit");
 		break; }
 	case S_MENU: soft("Select", "", "Cancel"); break;
+	case S_CLIP: soft("Delete", "Use", "Back"); break;
 	case S_VIEW: soft("Menu", "", "Back"); ed_info(); break;
 	case S_EDIT: soft("Menu", "", "Del"); ed_info(); break;
 	default: break;
@@ -1237,7 +1366,7 @@ static void show_state(void) {
 }
 
 /* ---------------------------------------------------------------- key handling */
-enum { E_SAVE, E_SAVEEXIT, E_EXIT, E_TOP, E_BOTTOM, E_WRAP, E_EOL, E_COPY, E_CUT, E_PASTE, E_SELALL, E_EDIT, E_HELP, E_MEM, E_TIMEOUT, E_FIND, E_FINDNEXT, E_REPLACE };
+enum { E_SAVE, E_SAVEEXIT, E_EXIT, E_TOP, E_BOTTOM, E_WRAP, E_EOL, E_COPY, E_CUT, E_PASTE, E_SELALL, E_EDIT, E_HELP, E_MEM, E_TIMEOUT, E_FIND, E_FINDNEXT, E_REPLACE, E_CLIPH };
 static lbox_t emenu; static int emenu_open, em_id[20];
 static const char *em_text(void *c, int i, uint32_t *col) {
 	static char b[32]; (void)c; (void)col;
@@ -1253,6 +1382,7 @@ static const char *em_text(void *c, int i, uint32_t *col) {
 	case E_CUT: return "Cut";
 	case E_PASTE: return "Paste";
 	case E_SELALL: return "Select all";
+	case E_CLIPH: return "Clipboard history";
 	case E_FIND: return "Find";
 	case E_FINDNEXT: return "Find next";
 	case E_REPLACE: return "Find and replace";
@@ -1280,6 +1410,7 @@ static void em_open(void) {
 	int n = 0;
 	em_id[n++] = E_COPY;
 	if (!ed_ro) { em_id[n++] = E_CUT; if (tclip_n) em_id[n++] = E_PASTE; }
+	em_id[n++] = E_CLIPH;
 	em_id[n++] = E_SELALL;
 	em_id[n++] = E_FIND; if (find_str[0]) em_id[n++] = E_FINDNEXT; if (!ed_ro) em_id[n++] = E_REPLACE;
 	if (ed_ro) em_id[n++] = E_EDIT; else { em_id[n++] = E_SAVE; em_id[n++] = E_SAVEEXIT; }
@@ -1320,11 +1451,10 @@ static void tx_copy(int cut) {
 	}
 	bs = byte_of(t, a); be = byte_of(t, b);
 	if (be - bs > 65536) { snprintf(note, sizeof note, "too big"); return; }
-	free(tclip); tclip = malloc(be - bs + 1);
-	if (!tclip) { tclip_n = 0; snprintf(note, sizeof note, "no memory"); return; }
-	memcpy(tclip, t + bs, be - bs); tclip[be - bs] = 0; tclip_n = be - bs;
+	if (!clip_use(t + bs, be - bs)) { snprintf(note, sizeof note, "no memory"); return; }
 	if (cut && !ed_ro) { sel_delete(); snprintf(note, sizeof note, "cut %u", (unsigned)(b - a)); }
 	else { sel_clear(); lv_textarea_set_cursor_pos(ta, b); snprintf(note, sizeof note, "copied %u", (unsigned)(b - a)); }
+	ch_record(tclip, tclip_n, 1);
 }
 static void tx_paste(void) {
 	uint32_t a, b;
@@ -1342,21 +1472,32 @@ static void tx_selall(void) {
 	lv_textarea_set_cursor_pos(ta, (int)chars_upto(t, strlen(t)));
 	sel_show();
 }
-/* ---- find / find and replace (plain text, ASCII case-insensitive) */
-static void ed_find_next(void) {
-	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; int wrapped = 0;
+/* ---- find / find and replace (plain text; match case and replace all are toggles in the boxes) */
+static int opt_case, opt_all;            /* toggles, kept for the session */
+static int rep_done;                     /* how many replaced so far */
+static void fp_text(char *out, size_t n, const char *head) {
+	size_t l = snprintf(out, n, "%s\nUp: match case [%c]", head, opt_case ? 'x' : ' ');
+	if (fp_mode >= 2 && l < n) snprintf(out + l, n - l, "\nDown: replace all [%c]", opt_all ? 'x' : ' ');
+}
+static int ed_find_next(void) {
+	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; int wrapped = 0, idx, total;
 	uint32_t a, b;
-	if (!fl) { snprintf(note, sizeof note, "nothing to find"); return; }
+	pos_note[0] = 0;
+	if (!fl) { snprintf(note, sizeof note, "nothing to find"); return 0; }
 	from = byte_of(t, cpos());
 	if (sel_range(&a, &b)) from = byte_of(t, b);           /* continue after the current selection */
-	p = tf_find(t, tl, from, find_str, fl);
-	if (p < 0 && from) { p = tf_find(t, tl, 0, find_str, fl); wrapped = 1; }
-	if (p < 0) { snprintf(note, sizeof note, "not found"); return; }
+	p = tf_find(t, tl, from, find_str, fl, opt_case);
+	if (p < 0 && from) { p = tf_find(t, tl, 0, find_str, fl, opt_case); wrapped = 1; }
+	if (p < 0) { snprintf(note, sizeof note, "not found"); return 0; }
+	(void)wrapped;
 	a = chars_upto(t, (size_t)p); b = chars_upto(t, (size_t)p + fl);
 	sel_anchor = (int)a; sel_sticky = 0;
 	lv_textarea_set_cursor_pos(ta, (int)b);
 	sel_show();
-	snprintf(note, sizeof note, wrapped ? "wrapped" : "found");
+	idx = tf_pos(t, tl, find_str, fl, opt_case, (size_t)p, &total);
+	snprintf(pos_note, sizeof pos_note, "%d of %d", idx, total);
+	snprintf(note, sizeof note, "%s", pos_note);
+	return 1;
 }
 static void find_done(const char *s) {
 	panel_done();
@@ -1364,27 +1505,42 @@ static void find_done(const char *s) {
 	ed_info();
 }
 /* open a one-line box with the previous text pre-selected, so typing replaces it */
-static void find_prompt(const char *title, const char *init, void (*done)(const char *)) {
-	prompt(title, init, done);
+static void find_prompt(int mode, const char *head, const char *init, void (*done)(const char *)) {
+	char lab[100];
+	fp_mode = mode; fp_text(lab, sizeof lab, head);
+	prompt(lab, init, done);
+	fp_mode = mode;
 	if (init[0]) {
 		sel_anchor = 0; sel_sticky = 0;
 		lv_textarea_set_cursor_pos(panel_ta, (int)chars_upto(init, strlen(init)));
 		sel_show(); in_soft();
 	}
 }
-static void do_find(void) { find_prompt("Find:", find_str, find_done); }
+/* Up / Down in those boxes flip the toggles */
+static int fp_key(int k) {
+	char lab[100]; const char *head;
+	if (!fp_mode || !panel_lab) return 0;
+	if (k == K_UP) opt_case = !opt_case;
+	else if (k == K_DOWN && fp_mode >= 2) opt_all = !opt_all;
+	else return 0;
+	head = fp_mode == 3 ? "Replace with (empty = delete):" : "Find:";
+	fp_text(lab, sizeof lab, head);
+	set_text(panel_lab, lab);
+	return 1;
+}
+static void do_find(void) { find_prompt(1, "Find:", find_str, find_done); }
 static void repl_all_yes(void) {
 	const char *t; size_t tl, fl = strlen(find_str), rl = strlen(repl_str), nl, ol; char *nb; int n; long p; uint32_t cur;
 	panel_close(); state = S_EDIT;
 	t = lv_textarea_get_text(ta); tl = strlen(t);
-	n = tf_count(t, tl, find_str, fl);
+	n = tf_count(t, tl, find_str, fl, opt_case);
 	if (!n) { snprintf(note, sizeof note, "not found"); show_state(); ed_info(); return; }
 	nl = tl + (size_t)n * rl - (size_t)n * fl;
 	if (nl > MAX_EDIT) { msg("The result would be over 1 MiB", NULL); return; }
 	if (!mem_ok(nl * 2 + 8192)) return;
-	nb = tf_replace(t, tl, find_str, fl, repl_str, rl, &ol);
+	nb = tf_replace(t, tl, find_str, fl, repl_str, rl, opt_case, &ol);
 	if (!nb) { msg("Out of memory", NULL); return; }
-	p = tf_find(t, tl, 0, find_str, fl);
+	p = tf_find(t, tl, 0, find_str, fl, opt_case);
 	cur = chars_upto(nb, (size_t)p + rl);
 	sel_clear();
 	lv_textarea_set_text(ta, nb);
@@ -1399,18 +1555,54 @@ static void repl_done(const char *s) {
 	panel_done();
 	snprintf(repl_str, sizeof repl_str, "%s", s);
 	t = lv_textarea_get_text(ta);
-	n = tf_count(t, strlen(t), find_str, fl);
+	n = tf_count(t, strlen(t), find_str, fl, opt_case);
 	if (!n) { snprintf(note, sizeof note, "not found"); ed_info(); return; }
-	snprintf(q, sizeof q, "Replace %d match%s of \"%.30s\" with \"%.30s\"?", n, n == 1 ? "" : "es", find_str, repl_str);
-	ask(q, repl_all_yes);
+	if (opt_all) {
+		snprintf(q, sizeof q, "Replace %d match%s of \"%.30s\" with \"%.30s\"?", n, n == 1 ? "" : "es", find_str, repl_str);
+		ask(q, repl_all_yes);
+		return;
+	}
+	/* one by one: select the first match after the cursor */
+	rep_mode = 1; rep_done = 0;
+	ed_find_next();
+	show_state();
 }
 static void repl_find_done(const char *s) {
 	panel_done();
 	if (!s[0]) { ed_info(); return; }
 	snprintf(find_str, sizeof find_str, "%s", s);
-	find_prompt("Replace with (empty = delete):", repl_str, repl_done);
+	find_prompt(3, "Replace with (empty = delete):", repl_str, repl_done);
 }
-static void do_replace(void) { find_prompt("Find:", find_str, repl_find_done); }
+static void do_replace(void) { find_prompt(2, "Find:", find_str, repl_find_done); }
+static void rep_finish(void) {
+	rep_mode = 0;
+	if (rep_done) snprintf(note, sizeof note, "%d replaced", rep_done);
+	else snprintf(note, sizeof note, "none replaced");
+	sel_clear();
+	show_state();
+}
+/* keys while a one-by-one replace is running: left soft = replace this one, right soft = skip, OK = done */
+static void rpl_key(int k) {
+	uint32_t a, b;
+	if (k == K_OK) { rep_finish(); return; }
+	if (k == K_LSOFT) {
+		const char *t; size_t fl = strlen(find_str), rl = strlen(repl_str);
+		if (!sel_range(&a, &b)) { if (!ed_find_next()) rep_finish(); else show_state(); return; }
+		t = lv_textarea_get_text(ta);
+		if (byte_of(t, b) - byte_of(t, a) != fl || tf_find(t + byte_of(t, a), fl, 0, find_str, fl, opt_case) != 0) {
+			if (!ed_find_next()) rep_finish(); else show_state();      /* selection is not a match any more */
+			return;
+		}
+		if (!mem_ok(rl * 2 + 8192)) { rep_mode = 0; return; }
+		sel_delete();
+		tap_key = -1;
+		lv_textarea_add_text(ta, repl_str);
+		ed_dirty = 1; rep_done++;
+		if (!ed_find_next()) rep_finish(); else show_state();
+	} else if (k == K_RSOFT) {
+		if (!ed_find_next()) rep_finish(); else show_state();
+	}
+}
 static void editor_menu_pick(int idx) {
 	int which = em_id[idx];
 	em_close();
@@ -1426,6 +1618,7 @@ static void editor_menu_pick(int idx) {
 	case E_CUT: tx_copy(1); break;
 	case E_PASTE: tx_paste(); break;
 	case E_SELALL: tx_selall(); break;
+	case E_CLIPH: clip_open(); return;
 	case E_FIND: do_find(); return;
 	case E_FINDNEXT: ed_find_next(); break;
 	case E_REPLACE: do_replace(); return;
@@ -1480,6 +1673,7 @@ static void text_key(int k) {
 		else if (k == K_RSOFT) em_close();
 		return;
 	}
+	if (rep_mode && state == S_EDIT) { rpl_key(k); if (ta) ed_info(); return; }
 	if (shift_held && (k == K_LSOFT || k == K_RSOFT || k == K_OK)) {     /* shift shortcuts */
 		if (k == K_LSOFT) tx_copy(0);
 		else if (k == K_RSOFT && state == S_EDIT) tx_copy(1);
@@ -1623,6 +1817,7 @@ static void handle_key(int k) {
 		int ch, has_sel, mv; uint32_t a, b;
 		k = dpad_xlate(k);
 		if (tap_mode == 4 && k >= '0' && k <= '9') break;      /* D-pad mode: other digits do nothing */
+		if (fp_mode && fp_key(k)) break;
 		has_sel = sel_range(&a, &b);
 		if (shift_held && (k == K_LSOFT || k == K_RSOFT || k == K_OK)) {      /* call key + soft keys: copy / cut / paste */
 			if (k == K_LSOFT) in_copy(0); else if (k == K_RSOFT) in_copy(1); else in_paste();
@@ -1659,6 +1854,7 @@ static void handle_key(int k) {
 		if (k == K_LSOFT || k == K_OK) { void (*f)(void) = on_confirm; on_confirm = NULL; f(); }
 		else if (k == K_RSOFT) panel_done();
 		break;
+	case S_CLIP: clip_key(k); break;
 	case S_HELP: help_key(k); break;
 	case S_CKMENU: case S_CKRES: ck_key(k); break;
 	case S_TOMENU: to_key(k); break;
