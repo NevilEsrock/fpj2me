@@ -549,7 +549,7 @@ static void ud_apply(ud_op_t *o, int undo) {
 			lv_textarea_set_text(ta, nb); free(nb);
 		}
 	}
-	lv_textarea_set_cursor_pos(ta, (int)(o->pos + pc));
+	lv_textarea_set_cursor_pos(ta, (int)(o->pos + (rb + pb <= 512 ? pc : 0)));      /* big ops: cursor at the start of the change */
 	ud_quiet = 0;
 }
 static void ed_undo(int redo) {
