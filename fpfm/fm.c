@@ -1092,7 +1092,7 @@ static const char help_text[] =
 "VIEWER\n"
 "1 / 7: top / bottom. 3: find. OK: copy selection, or close. Menu: Find, Find next, Edit this file.\n\n"
 "FIND AND REPLACE\n"
-"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, < (previous match), > (next match) and the options Case and Word. The box opens in typing mode with the last search selected; type, then press OK to search. The position is shown as 2 of 5. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on < or > jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. Menu > Find next continues from the cursor.\n"
+"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, < (previous match), > (next match) and the options Case and Word. The box opens in typing mode with the last search selected; type, then press OK to search. The position (2 of 5) is shown in the middle of the soft bar. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on < or > jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. Menu > Find next continues from the cursor.\n"
 "FIND AND REPLACE (editor): the same box with a second bar and a Replace button. Replace changes only the highlighted match and moves on to the next, so you can go one by one, skip with >, or stop any time with Back. Tick All to change every match at once (one undo step).\n\n"
 "UNDO AND REDO (editor)\nDial + Star = undo, Dial + Hash = redo, or Menu > Undo / Redo. Typing, deleting, paste, cut and replace are all undone step by step (typing a word counts as one step; a pause or moving the cursor starts a new step). The last 192 KB of changes are kept; the history is cleared when the file is closed.\n\n"
 "SYMBOLS (editor and text boxes): hold key 1 or * to get a grid of its symbols. D-pad moves, OK inserts, Back cancels.\n\nWhile Dial is held the soft keys show the shortcuts: Copy, Paste, Cut.\n\n"
@@ -1704,7 +1704,7 @@ static void fd_destroy(void) {
 static void fd_status(const char *s) {
 	snprintf(fd_stat, sizeof fd_stat, "%s", s);
 	snprintf(note, sizeof note, "%s", s);
-	if (fd_cnt) set_text(fd_cnt, fd_stat);
+	if (fd_box && state == S_FIND) fd_soft();
 }
 /* "2 of 5" for the highlighted match, or how many matches there are */
 static void fd_count(void) {
@@ -1727,7 +1727,7 @@ static void ed_hit(long p, size_t fl) {          /* select the match that starts
 }
 static int ed_find_next(void) {
 	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; uint32_t a, b;
-	if (!fl) { fd_status("nothing to find"); return 0; }
+	if (!fl) { fd_status("no text"); return 0; }
 	from = byte_of(t, cpos());
 	if (sel_range(&a, &b)) from = byte_of(t, b);           /* continue after the current selection */
 	p = tf_find(t, tl, from, find_str, fl, fd_flags());
@@ -1738,7 +1738,7 @@ static int ed_find_next(void) {
 }
 static int ed_find_prev(void) {
 	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; uint32_t a, b;
-	if (!fl) { fd_status("nothing to find"); return 0; }
+	if (!fl) { fd_status("no text"); return 0; }
 	from = byte_of(t, cpos());
 	if (sel_range(&a, &b)) from = byte_of(t, a);
 	p = tf_rfind(t, tl, from, find_str, fl, fd_flags());
@@ -1779,7 +1779,7 @@ static void fd_replace(void) {
 	if (!mem_ok(rl * 2 + 8192)) return;
 	ud_break(); sel_delete(); tap_key = -1;
 	ed_ins(repl_str); ed_dirty = 1; ud_break();
-	if (!ed_find_next()) fd_status("replaced, no more");
+	if (!ed_find_next()) fd_status("done");
 }
 /* ---- building and drawing the box */
 static void fd_style(void) {
@@ -1868,11 +1868,7 @@ static void fd_build(int mode) {
 		fd_item(ids[i], row, o, l, x + w / 2);
 		x += w + gap; last_y = y;
 	}
-	{ int w = 8 * TCW, h = TCH + 6;                                  /* match counter */
-	  if (x + w > Wd - pad) { x = pad; y += h + 2; }
-	  fd_cnt = mk_label(fd_box, x + 2, y + 3, Wd - x - pad - 2, 0xffffff);
-	  set_text(fd_cnt, fd_stat);
-	  last_y = y; }
+	last_y = y;
 	y = last_y + TCH + 6 + pad;
 	lv_obj_set_height(fd_box, y + 2);
 	fd_foc = 0;
@@ -1901,7 +1897,7 @@ static void fd_soft(void) {
 	case FI_REPL: c = opt_all ? "All" : "Replace"; break;
 	default: c = "Toggle"; break;
 	}
-	soft("Menu", c, "Back");
+	soft("Menu", fd_stat[0] ? fd_stat : c, "Back");      /* the count / status takes the middle of the soft bar */
 }
 /* ---- typing into a bar: uses the ordinary text box handling (state S_INPUT) */
 static void fd_typed(const char *buf);
