@@ -1092,8 +1092,8 @@ static const char help_text[] =
 "VIEWER\n"
 "1 / 7: top / bottom. 3: find. OK: copy selection, or close. Menu: Find, Find next, Edit this file.\n\n"
 "FIND AND REPLACE\n"
-"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, ^ (previous match), v (next match) and the options Match case and Match word. The box opens in typing mode with the last search selected; type, then press OK to search. The position is shown as 2 of 5. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on ^ or v jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. Menu > Find next continues from the cursor.\n"
-"FIND AND REPLACE (editor): the same box with a second bar and a Replace button. Replace changes only the highlighted match and moves on to the next, so you can go one by one, skip with v, or stop any time with Back. Tick Replace all to change every match at once (one undo step).\n\n"
+"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, < (previous match), > (next match) and the options Case and Word. The box opens in typing mode with the last search selected; type, then press OK to search. The position is shown as 2 of 5. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on < or > jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. Menu > Find next continues from the cursor.\n"
+"FIND AND REPLACE (editor): the same box with a second bar and a Replace button. Replace changes only the highlighted match and moves on to the next, so you can go one by one, skip with >, or stop any time with Back. Tick All to change every match at once (one undo step).\n\n"
 "UNDO AND REDO (editor)\nDial + Star = undo, Dial + Hash = redo, or Menu > Undo / Redo. Typing, deleting, paste, cut and replace are all undone step by step (typing a word counts as one step; a pause or moving the cursor starts a new step). The last 192 KB of changes are kept; the history is cleared when the file is closed.\n\n"
 "SYMBOLS (editor and text boxes): hold key 1 or * to get a grid of its symbols. D-pad moves, OK inserts, Back cancels.\n\nWhile Dial is held the soft keys show the shortcuts: Copy, Paste, Cut.\n\n"
 "CLIPBOARD HISTORY\n"
@@ -1797,7 +1797,7 @@ static void fd_style(void) {
 }
 static void fd_chk_text(int id, char *b, size_t n) {
 	int on = id == FI_CASE ? opt_case : id == FI_WORD ? opt_word : opt_all;
-	snprintf(b, n, "%s [%c]", id == FI_CASE ? "Match case" : id == FI_WORD ? "Match word" : "Replace all", on ? 'x' : ' ');
+	snprintf(b, n, "%s [%c]", id == FI_CASE ? "Case" : id == FI_WORD ? "Word" : "All", on ? 'x' : ' ');
 }
 static lv_obj_t *fd_bar(int x, int y, int w, int h, const char *init, const char *ph) {
 	lv_obj_t *t = lv_textarea_create(fd_box);
@@ -1829,11 +1829,6 @@ static void fd_btn(int id, int row, int x, int y, int w, int h, const char *txt)
 	set_text(l, txt);
 	fd_item(id, row, o, l, x + w / 2);
 }
-static lv_obj_t *fd_caption(int x, int y, const char *txt) {
-	lv_obj_t *l = mk_label(fd_box, x, y, W - 16, 0xdfe6f2);
-	set_text(l, txt);
-	return l;
-}
 static void fd_soft(void);
 static void fd_place(void);
 static void fd_build(int mode) {
@@ -1848,16 +1843,14 @@ static void fd_build(int mode) {
 	gw = 2 * bw + gap;
 	if (mode && 7 * TCW + 12 > gw) gw = 7 * TCW + 12;
 	barw = Wd - 2 * pad - gw - gap - 2;
-	if (mode) { fd_caption(pad, y, "Find"); y += TCH + 1; }
-	fd_fbar = fd_bar(pad, y, barw, rh, find_str, mode ? NULL : "Find");
+	fd_fbar = fd_bar(pad, y, barw, rh, find_str, "Find");
 	fd_item(FI_FIND, row, fd_fbar, NULL, pad + barw / 2);
 	x = Wd - pad - 2 - gw;
-	fd_btn(FI_PREV, row, x, y, (gw - gap) / 2, rh, "^");
-	fd_btn(FI_NEXT, row, x + (gw - gap) / 2 + gap, y, (gw - gap) / 2, rh, "v");
+	fd_btn(FI_PREV, row, x, y, (gw - gap) / 2, rh, "<");
+	fd_btn(FI_NEXT, row, x + (gw - gap) / 2 + gap, y, (gw - gap) / 2, rh, ">");
 	y += rh + gap; row++;
 	if (mode) {
-		fd_caption(pad, y, "Replace with"); y += TCH + 1;
-		fd_rbar = fd_bar(pad, y, barw, rh, repl_str, NULL);
+		fd_rbar = fd_bar(pad, y, barw, rh, repl_str, "Replace with");
 		fd_item(FI_REPBAR, row, fd_rbar, NULL, pad + barw / 2);
 		fd_btn(FI_REPL, row, x, y, gw, rh, "Replace");
 		y += rh + gap; row++;
@@ -1875,7 +1868,7 @@ static void fd_build(int mode) {
 		fd_item(ids[i], row, o, l, x + w / 2);
 		x += w + gap; last_y = y;
 	}
-	{ int w = 10 * TCW, h = TCH + 6;                                  /* match counter */
+	{ int w = 8 * TCW, h = TCH + 6;                                  /* match counter */
 	  if (x + w > Wd - pad) { x = pad; y += h + 2; }
 	  fd_cnt = mk_label(fd_box, x + 2, y + 3, Wd - x - pad - 2, 0xffffff);
 	  set_text(fd_cnt, fd_stat);
