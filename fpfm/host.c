@@ -6,10 +6,12 @@
 #include <time.h>
 #include <unistd.h>
 #include "plat.h"
-static uint16_t fb[240 * 320]; static uint32_t now;
+static uint16_t fb[320 * 320]; static uint32_t now;
+static int HW = 240, HH = 320;      /* FPFM_W / FPFM_H override the simulated screen size */
+static void hsize(void) { const char *w = getenv("FPFM_W"), *h = getenv("FPFM_H"); if (w) HW = atoi(w); if (h) HH = atoi(h); }
 static const char *shotdir = "/tmp/fm_shots"; static int shotn;
 struct ev { uint32_t t; int code, down; } evs[4096]; static int nev, evi;
-uint16_t *plat_fb(int *w, int *h) { *w = 240; *h = 320; return fb; }
+uint16_t *plat_fb(int *w, int *h) { hsize(); *w = HW; *h = HH; return fb; }
 void plat_present(void) {}
 int plat_audio_available(void) { return 0; }
 void plat_idle_reset(void) {}
@@ -30,8 +32,8 @@ const char *plat_cfg_path(void) { const char *e = getenv("FPFM_CFG"); return e ?
 void shot(void) {
 	char p[256]; FILE *f; int i;
 	snprintf(p, sizeof p, "%s/%02d.ppm", shotdir, shotn++);
-	f = fopen(p, "wb"); fprintf(f, "P6\n240 320\n255\n");
-	for (i = 0; i < 240 * 320; i++) { unsigned c = fb[i]; fputc((c >> 11) * 255 / 31, f); fputc(((c >> 5) & 63) * 255 / 63, f); fputc((c & 31) * 255 / 31, f); }
+	f = fopen(p, "wb"); fprintf(f, "P6\n%d %d\n255\n", HW, HH);
+	for (i = 0; i < HW * HH; i++) { unsigned c = fb[i]; fputc((c >> 11) * 255 / 31, f); fputc(((c >> 5) & 63) * 255 / 63, f); fputc((c & 31) * 255 / 31, f); }
 	fclose(f);
 }
 int plat_key(int *code, int *down) {
