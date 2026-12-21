@@ -148,11 +148,22 @@ typedef struct {
 	const char *(*text)(void *ctx, int i, uint32_t *col);
 	void *ctx;
 	int rh; const lv_font_t *font;
+	int mq, mq_off, mq_sel;                /* marquee for the highlighted row (menus) */
 	uint32_t (*bg)(void *ctx, int i);      /* optional row background (0 = none) */
 } lbox_t;
 
+static lbox_t *mq_lb; static uint32_t mq_t;
+/* the text of row k; the highlighted row scrolls when it is wider than the box and the marquee is on */
+static const char *lbox_str(lbox_t *l, int k, uint32_t *col, char *buf) {
+	const char *s = l->text(l->ctx, k, col);
+	if (l->mq && plat_marquee && k == l->sel) {
+		int cw = lv_font_get_glyph_width(l->font, 'M', 0), cols = cw > 0 ? (l->w - 10) / cw : 0;
+		if (cols > 0 && (int)strlen(s) > cols) { marq_window(buf, cols, s, l->mq_off); return buf; }
+	}
+	return s;
+}
 static void lbox_draw(lbox_t *l) {
-	int i;
+	int i; char mb[160];
 	if (l->sel >= l->n) l->sel = l->n - 1;
 	if (l->sel < 0) l->sel = 0;
 	if (l->sel < l->top) l->top = l->sel;
@@ -160,13 +171,17 @@ static void lbox_draw(lbox_t *l) {
 	if (l->top < 0) l->top = 0;
 	for (i = 0; i < l->rows; i++) {
 		int k = l->top + i; uint32_t col = C_TXT; const char *s = "";
-		if (k < l->n) s = l->text(l->ctx, k, &col);
+		if (k < l->n) s = lbox_str(l, k, &col, mb);
 		{ uint32_t bc = C_SEL; int on = k == l->sel && k < l->n;
 		  if (!on && k < l->n && l->bg && (bc = l->bg(l->ctx, k)) != 0) on = 1; else if (!on) bc = C_SEL; else bc = C_SEL;
 		  lv_obj_set_style_bg_color(l->row[i], lv_color_hex(bc), 0);
 		  lv_obj_set_style_bg_opa(l->row[i], on ? LV_OPA_COVER : LV_OPA_TRANSP, 0); }
 		lv_obj_set_style_text_color(l->lab[i], lv_color_hex(k == l->sel ? 0xffffff : col), 0);
 		set_text(l->lab[i], s);
+	}
+	if (l->mq) {
+		if (l->sel != l->mq_sel) { l->mq_sel = l->sel; l->mq_off = 0; mq_t = plat_ms() + 1200; }
+		mq_lb = l;
 	}
 	if (l->sb) {                    /* scroll bar: only when there are more rows than fit */
 		if (l->n > l->rows) {
@@ -182,7 +197,7 @@ static void lbox_draw(lbox_t *l) {
 static void lbox_init2(lbox_t *l, lv_obj_t *parent, int x, int y, int w, int rows, const lv_font_t *font, int rh) {
 	int i;
 	l->rows = rows; l->row = malloc(rows * sizeof(void*)); l->lab = malloc(rows * sizeof(void*));
-	l->rh = rh; l->font = font; l->bg = NULL; l->ctx = NULL; l->w = w;
+	l->rh = rh; l->font = font; l->mq = 1; l->mq_off = 0; l->mq_sel = -1; l->bg = NULL; l->ctx = NULL; l->w = w;
 	l->box = mk_box(parent, x, y, w, rows * rh, C_BG);
 	lab_font = font;
 	for (i = 0; i < rows; i++) {
@@ -197,11 +212,11 @@ static void lbox_init2(lbox_t *l, lv_obj_t *parent, int x, int y, int w, int row
 }
 static void lbox_init(lbox_t *l, lv_obj_t *parent, int x, int y, int w, int rows) { lbox_init2(l, parent, x, y, w, rows, &tfont, ROW_H); }
 static void lbox_row_refresh(lbox_t *l) {      /* only the highlighted row (marquee) */
-	int r = l->sel - l->top; uint32_t col = C_TXT;
+	int r = l->sel - l->top; uint32_t col = C_TXT; char mb[160];
 	if (r < 0 || r >= l->rows || l->sel >= l->n) return;
-	set_text(l->lab[r], l->text(l->ctx, l->sel, &col));
+	set_text(l->lab[r], lbox_str(l, l->sel, &col, mb));
 }
-static void lbox_free(lbox_t *l) { lv_obj_delete(l->box); free(l->row); free(l->lab); }
+static void lbox_free(lbox_t *l) { if (mq_lb == l) mq_lb = NULL; lv_obj_delete(l->box); free(l->row); free(l->lab); }
 static int lbox_key(lbox_t *l, int k) {
 	int n = l->n;
 	if (!n) return 0;
@@ -1092,7 +1107,7 @@ static const char help_text[] =
 "VIEWER\n"
 "1 / 7: top / bottom. 3: find. OK: copy selection, or close. Menu: Find, Find next, Edit this file.\n\n"
 "FIND AND REPLACE\n"
-"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, < (previous match), > (next match) and the options Case and Word. The box opens in typing mode with the last search selected; type, then press OK to search. The position (2 of 5) is shown in the middle of the soft bar. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on < or > jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. Menu > Find next continues from the cursor.\n"
+"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, < (previous match), > (next match) and the options Case and Word. The box opens in typing mode with the last search selected; type, then press OK to search. The position (2 of 5) is shown in the middle of the soft bar. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on < or > jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. On small screens the box scrolls to follow the selection. Menu > Find next continues from the cursor.\n"
 "FIND AND REPLACE (editor): the same box with a second bar and a Replace button. Replace changes only the highlighted match and moves on to the next, so you can go one by one, skip with >, or stop any time with Back. Tick All to change every match at once (one undo step).\n\n"
 "UNDO AND REDO (editor)\nDial + Star = undo, Dial + Hash = redo, or Menu > Undo / Redo. Typing, deleting, paste, cut and replace are all undone step by step (typing a word counts as one step; a pause or moving the cursor starts a new step). The last 192 KB of changes are kept; the history is cleared when the file is closed.\n\n"
 "SYMBOLS (editor and text boxes): hold key 1 or * to get a grid of its symbols. D-pad moves, OK inserts, Back cancels.\n\nWhile Dial is held the soft keys show the shortcuts: Copy, Paste, Cut.\n\n"
@@ -1406,6 +1421,7 @@ static void sel_delete(void);
 static lv_obj_t *sy_box, *sy_hl, *sy_lab[40]; static const char *sy_set; static int sy_n, sy_cols, sy_rows, sy_sel, sy_cw, sy_ch, sy_ret;
 static void sy_place(void) {
 	lv_obj_set_pos(sy_hl, 4 + (sy_sel % sy_cols) * sy_cw, 4 + (sy_sel / sy_cols) * sy_ch);
+	lv_obj_scroll_to_view(sy_hl, LV_ANIM_OFF);
 }
 static void sym_open(int code) {
 	int i, maxc, bw, bh;
@@ -1415,6 +1431,9 @@ static void sym_open(int code) {
 	sy_rows = (sy_n + maxc - 1) / maxc; sy_cols = (sy_n + sy_rows - 1) / sy_rows;
 	bw = sy_cols * sy_cw + 8; bh = sy_rows * sy_ch + 8;
 	sy_box = mk_box(scr, (W - bw) / 2, ROW_H + (H - ROW_H - BAR_H - bh) / 2, bw, bh, C_PANEL);
+	if (bh > H - ROW_H - BAR_H - 4) { bh = H - ROW_H - BAR_H - 4; lv_obj_set_height(sy_box, bh); }
+	if (bw > W - 4) { bw = W - 4; lv_obj_set_width(sy_box, bw); lv_obj_set_x(sy_box, 2); }
+	lv_obj_add_flag(sy_box, LV_OBJ_FLAG_SCROLLABLE); lv_obj_set_scrollbar_mode(sy_box, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_set_style_border_width(sy_box, 1, 0);
 	lv_obj_set_style_border_color(sy_box, lv_color_hex(C_SEL), 0);
 	sy_hl = mk_box(sy_box, 0, 0, sy_cw, sy_ch, C_SEL);
@@ -1793,6 +1812,7 @@ static void fd_style(void) {
 			lv_obj_set_style_bg_color(it->obj, lv_color_hex(on ? C_SEL : 0x39465c), 0);
 			lv_obj_set_style_bg_opa(it->obj, on ? LV_OPA_COVER : (it->id <= FI_REPL ? LV_OPA_COVER : LV_OPA_TRANSP), 0);
 		}
+		if (on) lv_obj_scroll_to_view(it->obj, LV_ANIM_OFF);      /* keep the focused item visible */
 	}
 }
 static void fd_chk_text(int id, char *b, size_t n) {
@@ -1871,6 +1891,9 @@ static void fd_build(int mode) {
 	last_y = y;
 	y = last_y + TCH + 6 + pad;
 	lv_obj_set_height(fd_box, y + 2);
+	if (y + 2 > H - ROW_H - BAR_H - 4) lv_obj_set_height(fd_box, H - ROW_H - BAR_H - 4);      /* taller than the screen: scrolls */
+	lv_obj_add_flag(fd_box, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_set_scrollbar_mode(fd_box, LV_SCROLLBAR_MODE_OFF);
 	fd_foc = 0;
 	fd_style();
 }
@@ -2136,7 +2159,7 @@ static void ui_layout(void) {
 static void flist_make(void) {
 	int rows = list_h / TROW;
 	if (rows < 1) rows = 1;
-	lbox_init2(&flist, scr, 0, ROW_H, W, rows, &tfont, TROW);
+	lbox_init2(&flist, scr, 0, ROW_H, W, rows, &tfont, TROW); flist.mq = 0;
 	flist.text = file_text; flist.bg = mark_bg;
 }
 static void font_apply(void) {
@@ -2154,10 +2177,17 @@ static void font_apply(void) {
 	if (state == S_LIST) show_state(); else if (state == S_EDIT || state == S_VIEW) ed_info();
 }
 /* marquee: scroll the highlighted name and the header path (only in the file list) */
-static uint32_t mq_t;
 static void marq_tick(uint32_t now) {
 	char sz[16]; int hl = 0, ht = 0;
-	if (!plat_marquee || state != S_LIST) return;
+	if (!plat_marquee) return;
+	if (state != S_LIST) {                       /* menus and pop-up lists */
+		lbox_t *l = mq_lb;
+		if (!l || now < mq_t || l->sel >= l->n) return;
+		mq_t = now + (uint32_t)marq_period();
+		{ int cw = lv_font_get_glyph_width(l->font, 'M', 0); uint32_t c; const char *t = l->text(l->ctx, l->sel, &c);
+		  if (cw > 0 && (int)strlen(t) > (l->w - 10) / cw) { l->mq_off++; lbox_row_refresh(l); } }
+		return;
+	}
 	if (flist.sel != mq_sel || strcmp(cwd, mq_cwd)) {
 		mq_sel = flist.sel; snprintf(mq_cwd, sizeof mq_cwd, "%s", cwd);
 		mq_off_l = 0; mq_toff = 0; mq_t = now + 1200;
