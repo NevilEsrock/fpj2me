@@ -596,10 +596,8 @@ static void sel_show(void) {
 }
 static void sel_clear(void) { sel_anchor = -1; sel_sticky = 0; if (sa()) sel_show(); }
 static int defer_info, info_pending;
-static void ed_info(void) {
-	char b[96]; const char *t; uint32_t pos, line = 1, col = 1, i; uint32_t a, e;
-	if (state != S_EDIT && state != S_VIEW) return;
-	if (defer_info) { info_pending = 1; return; }
+static void ed_head(void) {                 /* file name and line:column in the header */
+	char b[96]; const char *t; uint32_t pos, line = 1, col = 1, i;
 	t = lv_textarea_get_text(ta); pos = lv_textarea_get_cursor_pos(ta);
 	for (i = 0; i < pos && t[i]; i++) { if (t[i] == '\n') { line++; col = 1; } else col++; }
 	snprintf(b, sizeof b, "%s%s", (state == S_EDIT && ed_dirty) ? "*" : "", ed_name);
@@ -607,6 +605,12 @@ static void ed_info(void) {
 	set_text(title, b);
 	snprintf(b, sizeof b, "%u:%u %s", (unsigned)line, (unsigned)col, eol_name[ed_eol]);
 	set_text(titler, b);
+}
+static void ed_info(void) {
+	char b[96]; uint32_t a, e;
+	if (state != S_EDIT && state != S_VIEW) return;
+	if (defer_info) { info_pending = 1; return; }
+	ed_head();
 	if (note[0]) { snprintf(b, sizeof b, "%s", note); note[0] = 0; }
 	else if (sel_range(&a, &e)) snprintf(b, sizeof b, "SEL %u", (unsigned)(e - a));
 	else if (sel_sticky) snprintf(b, sizeof b, "SELECT");
@@ -1105,9 +1109,9 @@ static const char help_text[] =
 "NAME BOXES (rename, new file/folder)\n"
 "Same selection keys: call key + arrows selects, or tap the call key then move. With a selection: Left soft = Copy, Right soft = Cut. Call key + OK = paste (the text clipboard is shared with the editor). Copy with nothing selected copies the whole name. Right soft = Del; when the box is empty it turns into Back and leaves without changes.\n\n"
 "VIEWER\n"
-"1 / 7: top / bottom. 3: find. OK: copy selection, or close. Menu: Find, Find next, Edit this file.\n\n"
+"1 / 7: top / bottom. 3: find. OK: copy selection, or close. Menu: Find, Edit this file.\n\n"
 "FIND AND REPLACE\n"
-"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, < (previous match), > (next match) and the options Case and Word. The box opens in typing mode with the last search selected; type, then press OK to search. The position (2 of 5) is shown in the middle of the soft bar. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on < or > jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. On small screens the box scrolls to follow the selection. Menu > Find next continues from the cursor.\n"
+"FIND (viewer key 3, or Menu > Find): a small box appears with the search bar, < (previous match), > (next match) and the options Case and Word. The box opens in typing mode with the last search selected; type, then press OK to search. The position (2 of 5) is shown in the middle of the soft bar. Move around the box with the D-pad; OK on the bar types, OK or Back leaves the bar. OK on < or > jumps between matches, OK on an option toggles it. The Menu key works in the box except while typing. Back closes the box and keeps the match highlighted. On small screens the box scrolls to follow the selection.\n"
 "FIND AND REPLACE (editor): the same box with a second bar and a Replace button. Replace changes only the highlighted match and moves on to the next, so you can go one by one, skip with >, or stop any time with Back. Tick All to change every match at once (one undo step).\n\n"
 "UNDO AND REDO (editor)\nDial + Star = undo, Dial + Hash = redo, or Menu > Undo / Redo. Typing, deleting, paste, cut and replace are all undone step by step (typing a word counts as one step; a pause or moving the cursor starts a new step). The last 192 KB of changes are kept; the history is cleared when the file is closed.\n\n"
 "SYMBOLS (editor and text boxes): hold key 1 or * to get a grid of its symbols. D-pad moves, OK inserts, Back cancels.\n\nWhile Dial is held the soft keys show the shortcuts: Copy, Paste, Cut.\n\n"
@@ -1593,7 +1597,7 @@ static void show_state(void) {
 }
 
 /* ---------------------------------------------------------------- key handling */
-enum { E_SAVE, E_SAVEEXIT, E_EXIT, E_TOP, E_BOTTOM, E_WRAP, E_EOL, E_COPY, E_CUT, E_PASTE, E_SELALL, E_EDIT, E_HELP, E_MEM, E_TIMEOUT, E_FIND, E_FINDNEXT, E_REPLACE, E_CLIPH, E_UNDO, E_REDO };
+enum { E_SAVE, E_SAVEEXIT, E_EXIT, E_TOP, E_BOTTOM, E_WRAP, E_EOL, E_COPY, E_CUT, E_PASTE, E_SELALL, E_EDIT, E_HELP, E_MEM, E_TIMEOUT, E_FIND, E_REPLACE, E_CLIPH, E_UNDO, E_REDO };
 static lbox_t emenu; static int emenu_open, em_id[24];
 static const char *em_text(void *c, int i, uint32_t *col) {
 	static char b[32]; (void)c; (void)col;
@@ -1613,7 +1617,6 @@ static const char *em_text(void *c, int i, uint32_t *col) {
 	case E_REDO: return "Redo";
 	case E_CLIPH: return "Clipboard history";
 	case E_FIND: return "Find";
-	case E_FINDNEXT: return "Find next";
 	case E_REPLACE: return "Find and replace";
 	case E_EDIT: return "Edit this file";
 	case E_HELP: return "Help";
@@ -1643,7 +1646,7 @@ static void em_open(void) {
 	em_id[n++] = E_CLIPH;
 	if (!ed_ro) { em_id[n++] = E_UNDO; em_id[n++] = E_REDO; }
 	em_id[n++] = E_SELALL;
-	em_id[n++] = E_FIND; if (find_str[0]) em_id[n++] = E_FINDNEXT; if (!ed_ro) em_id[n++] = E_REPLACE;
+	em_id[n++] = E_FIND; if (!ed_ro) em_id[n++] = E_REPLACE;
 	if (ed_ro) em_id[n++] = E_EDIT; else { em_id[n++] = E_SAVE; em_id[n++] = E_SAVEEXIT; }
 	em_id[n++] = E_TOP; em_id[n++] = E_BOTTOM; em_id[n++] = E_WRAP; if (!ed_ro) em_id[n++] = E_EOL; em_id[n++] = E_TIMEOUT; em_id[n++] = E_MEM; em_id[n++] = E_HELP; if (ed_ro) em_id[n++] = E_EXIT;
 	lbox_init(&emenu, scr, POPX, (H - fit_rows(n) * ROW_H) / 2 - 10, POPW, fit_rows(n));
@@ -1743,6 +1746,16 @@ static void ed_hit(long p, size_t fl) {          /* select the match that starts
 	sel_anchor = (int)chars_upto(t, (size_t)p); sel_sticky = 0;
 	lv_textarea_set_cursor_pos(ta, (int)chars_upto(t, (size_t)p + fl));
 	sel_show();
+	ed_head();
+	{ /* keep the match around the middle of the view, so the whole word is visible */
+	  lv_obj_t *lab = lv_textarea_get_label(ta); lv_point_t pt; int sx, sy, mx, my, nx, ny, cw = lv_obj_get_content_width(ta), ch = lv_obj_get_content_height(ta);
+	  lv_obj_update_layout(ta);
+	  lv_label_get_letter_pos(lab, sel_anchor, &pt);
+	  sx = lv_obj_get_scroll_x(ta); sy = lv_obj_get_scroll_y(ta);
+	  mx = sx + lv_obj_get_scroll_right(ta); my = sy + lv_obj_get_scroll_bottom(ta);
+	  nx = pt.x + (int)fl * TCW / 2 - cw / 2; ny = pt.y - ch / 2;
+	  if (nx < 0) nx = 0; if (nx > mx) nx = mx; if (ny < 0) ny = 0; if (ny > my) ny = my;
+	  lv_obj_scroll_to(ta, nx, ny, LV_ANIM_OFF); }
 }
 static int ed_find_next(void) {
 	const char *t = lv_textarea_get_text(ta); size_t tl = strlen(t), fl = strlen(find_str), from; long p; uint32_t a, b;
@@ -2030,7 +2043,6 @@ static void editor_menu_pick(int idx) {
 	case E_REDO: ed_undo(1); ed_info(); return;
 	case E_CLIPH: clip_open(); return;
 	case E_FIND: do_find(); return;
-	case E_FINDNEXT: ed_find_next(); break;
 	case E_REPLACE: do_replace(); return;
 	case E_TIMEOUT: to_dialog(); return;
 	case E_MEM: meminfo_msg(); return;
