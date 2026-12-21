@@ -2009,6 +2009,11 @@ static int fd_move(int k) {
 static int em_key(int k);
 static void fd_key(int k) {
 	if (em_key(k)) return;
+	if (shift_held && !ed_ro && (k == K_STAR || k == K_HASH)) {      /* Dial+Star = undo, Dial+Hash = redo, as in the editor */
+		ud_break(); ed_undo(k == K_HASH); ed_head();
+		fd_status(note); note[0] = 0;
+		return;
+	}
 	if (k == K_RSOFT) { fd_close(); return; }
 	if (k == K_LSOFT) { em_open(); return; }
 	if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN) { fd_move(k); fd_style(); fd_soft(); return; }
