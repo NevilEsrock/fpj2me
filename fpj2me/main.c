@@ -11,12 +11,13 @@
 #include "fontdata.h"
 
 /* ------------------------------------------------------------ platform */
+static uint64_t pause_off;
 uint64_t plat_time_ms(void) {
 	static uint32_t last; static uint32_t hi;
 	uint32_t t = sys_timer_ms();
 	if (t < last) hi++;
 	last = t;
-	return (uint64_t)hi << 32 | t;
+	return ((uint64_t)hi << 32 | t) - pause_off;      /* time spent in the pause menu does not count for the game */
 }
 static void console_put(const char *buf, int n);
 static int con_gfx; static void con_draw(void);
@@ -260,6 +261,7 @@ static int con_view;         /* console currently shown (key combination) */
 static uint16_t *con_buf; static void *con_mem;
 static void con_draw(void);
 static void con_toggle(void);
+static void pause_menu(void);
 
 static uint32_t now_us(void) { return sys_timer_ms() * 1000u; }
 
@@ -384,7 +386,7 @@ int plat_key_poll(int *code, int *down) {
 	int key, type = sys_event(&key);
 	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) {
 		/* dial + power: the power key has no code of its own, it only sets bit 15 on the key pressed while it is held */
-		if (type == EVENT_KEYDOWN && key == (0x01 | 0x8000)) con_toggle();
+		if (type == EVENT_KEYDOWN && key == (0x01 | 0x8000)) { pause_menu(); return 0; }
 	}
 	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) { *code = key_remap(key & 0x7fff); *down = type == EVENT_KEYDOWN; return 1; }
 	if (type == EVENT_QUIT) plat_exit(0);
@@ -450,6 +452,145 @@ static void con_toggle(void) {
 		sys_start_refresh(); sys_wait_refresh();
 		free(con_mem); con_mem = NULL; con_buf = NULL;
 	}
+}
+
+
+/* ------------------------------------------------------------ pause menu
+ * Dial + Power while a game runs: the game stops (this function does not return until Resume) and a small menu
+ * is drawn over the picture. Only a few KB of code, no GUI is loaded. The pixels under the menu are kept in a
+ * small buffer and put back afterwards. */
+int fp_gui_mode;            /* 1 when started with -gui: Exit to Menu works */
+int fp_gui_retained;        /* 1 when the GUI is kept in RAM: Suspend works */
+int fp_exit_to_gui;         /* set by Exit to Menu, read by the caller of the VM */
+#define PM_RGB(r, g, b) ((uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3)))
+static int pm_lw, pm_lh, pm_rot; static const FontData *pm_f;
+static void pm_xy(int lx, int ly, int *px, int *py) {      /* picture position -> LCD buffer position (see present_core2) */
+	int pw = (int)lcd_w, ph = (int)lcd_h;
+	switch (pm_rot) {
+	case 1: *px = pw - 1 - ly; *py = lx; break;
+	case 2: *px = pw - 1 - lx; *py = ph - 1 - ly; break;
+	case 3: *px = ly; *py = ph - 1 - lx; break;
+	default: *px = lx; *py = ly;
+	}
+}
+static void pm_fill(int x, int y, int w, int h, uint16_t c) {
+	for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+		int px, py, lx = x + i, ly = y + j;
+		if (lx < 0 || ly < 0 || lx >= pm_lw || ly >= pm_lh) continue;
+		pm_xy(lx, ly, &px, &py); framebuf[py * lcd_w + px] = c;
+	}
+}
+static int pm_tw(const char *s) { int w = 0; for (; *s; s++) { unsigned ch = (unsigned char)*s; if (ch < 32) ch = '?'; w += pm_f->g[ch - 32].adv; } return w; }
+static void pm_text(int x, int y, const char *s, uint16_t col) {
+	for (; *s; s++) {
+		unsigned ch = (unsigned char)*s; const Glyph *g; int r, c, bs;
+		if (ch < 32) ch = '?';
+		g = &pm_f->g[ch - 32]; bs = (g->w + 7) >> 3;
+		for (r = 0; r < g->h; r++) for (c = 0; c < g->w; c++)
+			if (pm_f->bits[g->off + r * bs + (c >> 3)] & (0x80 >> (c & 7))) pm_fill(x + g->xo + c, y + g->yo + r, 1, 1, col);
+		x += g->adv;
+	}
+}
+static int pm_wait_key(void) {      /* raw key code of the next key press */
+	int key;
+	for (;;) {
+		int t = sys_event(&key);
+		if (t == EVENT_KEYDOWN) return key;
+		if (t == EVENT_QUIT) plat_exit(0);
+		if (t == EVENT_END) sys_wait_ms(20);
+	}
+}
+static void pm_show(void) {
+	if (refresh_busy) { sys_wait_refresh(); refresh_busy = 0; }
+	sys_start_refresh(); sys_wait_refresh();
+}
+static void pm_box(int x, int y, int w, int h, const char *title) {
+	pm_fill(x, y, w, h, PM_RGB(90, 106, 133));
+	pm_fill(x + 1, y + 1, w - 2, h - 2, PM_RGB(18, 24, 36));
+	pm_fill(x + 1, y + 1, w - 2, pm_f->height + 4, PM_RGB(30, 42, 66));
+	pm_text(x + (w - pm_tw(title)) / 2, y + 3 + pm_f->ascent, title, PM_RGB(230, 236, 245));
+}
+extern size_t heap_free_bytes(void), heap_total_bytes(void);
+static size_t largest_block(void);
+static void pm_stats(int bx, int by, int bw, int bh) {
+	char b[48]; int lh = pm_f->height + 3, y = by + pm_f->height + 8, i = 0;
+	pm_box(bx, by, bw, bh, "System stats");
+	snprintf(b, sizeof b, "Heap free %u of %u KB", (unsigned)(heap_free_bytes() >> 10), (unsigned)(heap_total_bytes() >> 10));
+	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
+	snprintf(b, sizeof b, "Free RAM (block) %u KB", (unsigned)(largest_block() >> 10));
+	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
+	snprintf(b, sizeof b, "Running %u s", (unsigned)(plat_time_ms() / 1000));
+	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
+	snprintf(b, sizeof b, "LCD %ux%u, game %dx%d", lcd_w, lcd_h, gfx_midlet_w, gfx_midlet_h);
+	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
+	snprintf(b, sizeof b, "Turn %d, keys %d", ((4 - pm_rot) & 3) * 90, key_turn * 90);
+	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
+	pm_text(bx + 6, by + bh - pm_f->height - 1 + pm_f->ascent - 2, "Any key: back", PM_RGB(150, 170, 200));
+	pm_show();
+	pm_wait_key();
+}
+static void pause_menu(void) {
+	static const char *const names[6] = { "Resume", "Suspend", "Console log", "System stats", "Exit to Menu", "Terminate" };
+	int en[6] = { 1, fp_gui_retained, 1, 1, fp_gui_mode, 1 };
+	int i, sel = 0, bx, by, bw, bh, lh, nx, ny, px0, py0, px1, py1, x, y; uint32_t t0; uint16_t *save = NULL; size_t sn;
+	if (!framebuf || con_view) return;
+	pm_rot = gfx_soft_rot & 3; pm_lw = pm_rot & 1 ? (int)lcd_h : (int)lcd_w; pm_lh = pm_rot & 1 ? (int)lcd_w : (int)lcd_h;
+	pm_f = &fp_fonts[(lcd_w >= 200 && lcd_h >= 200) ? 1 : 0];
+	lh = pm_f->height + 4;
+	bw = 0; for (i = 0; i < 6; i++) { int w = pm_tw(names[i]); if (w > bw) bw = w; }
+	bw += 24; { int sw = pm_tw("LCD 240x320, game 240x320") + 14; if (sw > bw) bw = sw; }
+	if (bw > pm_lw - 4) bw = pm_lw - 4;
+	bh = pm_f->height + 8 + 6 * lh + 6;
+	if (bh < pm_f->height + 8 + 5 * (pm_f->height + 3) + pm_f->height + 8) bh = pm_f->height + 8 + 5 * (pm_f->height + 3) + pm_f->height + 8;
+	if (bh > pm_lh - 2) bh = pm_lh - 2;
+	bx = (pm_lw - bw) / 2; by = (pm_lh - bh) / 2;
+	/* keep the pixels under the box (as stored in the LCD buffer, whatever the turn) */
+	{ int ax, ay, bx2, by2; pm_xy(bx, by, &ax, &ay); pm_xy(bx + bw - 1, by + bh - 1, &bx2, &by2);
+	  px0 = ax < bx2 ? ax : bx2; px1 = ax < bx2 ? bx2 : ax; py0 = ay < by2 ? ay : by2; py1 = ay < by2 ? by2 : ay; }
+	sn = (size_t)(px1 - px0 + 1) * (size_t)(py1 - py0 + 1) * 2;
+	if (!plat_can_alloc(sn + 4096)) { printf("pause menu: not enough memory\n"); return; }
+	save = malloc(sn);
+	if (!save) return;
+	for (y = py0; y <= py1; y++) memcpy(save + (size_t)(y - py0) * (px1 - px0 + 1), framebuf + y * lcd_w + px0, (size_t)(px1 - px0 + 1) * 2);
+	t0 = sys_timer_ms();
+	for (;;) {
+		int key, k;
+		pm_box(bx, by, bw, bh, "Paused");
+		for (i = 0; i < 6; i++) {
+			int iy = by + pm_f->height + 8 + i * lh;
+			uint16_t col = en[i] ? 0xffff : PM_RGB(100, 108, 120);
+			if (i == sel) pm_fill(bx + 3, iy, bw - 6, lh - 1, en[i] ? PM_RGB(45, 108, 223) : PM_RGB(40, 48, 62));
+			pm_text(bx + 12, iy + 2 + pm_f->ascent, names[i], col);
+		}
+		pm_show();
+		key = pm_wait_key(); k = key_remap(key & 0x7fff);
+		if (key == (0x01 | 0x8000) || k == 0x09) break;                         /* Dial+Power again, or Right soft: resume */
+		if (k == 0x04) { do sel = (sel + 5) % 6; while (0); }
+		else if (k == 0x05) sel = (sel + 1) % 6;
+		else if (k == 0x0d || k == 0x08) {
+			if (!en[sel]) continue;
+			if (sel == 0) break;
+			if (sel == 2) {        /* the boot console, full screen */
+				con_toggle();
+				if (con_view) { pm_wait_key(); con_toggle(); }
+			}
+			if (sel == 3) pm_stats(bx, by, bw, bh);
+			if (sel == 5) {
+				pm_box(bx, by, bw, bh, "Terminate?");
+				pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent, "Stops the game and", 0xffff);
+				pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + lh, "the whole program.", 0xffff);
+				pm_text(bx + 8, by + bh - pm_f->height - 2 + pm_f->ascent - 2, "OK: yes   other: no", PM_RGB(150, 170, 200));
+				pm_show();
+				if ((key_remap(pm_wait_key() & 0x7fff)) == 0x0d) { free(save); plat_exit(0); }
+			}
+			if (sel == 4 && fp_gui_mode) { fp_exit_to_gui = 1; free(save); plat_exit(0); }
+		}
+	}
+	for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
+	free(save);
+	pm_show();
+	pause_off += sys_timer_ms() - t0;
+	(void)nx; (void)ny; (void)x; (void)px1;
 }
 
 static void gfx_selftest(void) {
