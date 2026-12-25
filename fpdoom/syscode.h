@@ -120,6 +120,7 @@ extern struct sys_data {
 	uint32_t lcd_id;
 	uint8_t *framebuf;
 	uint8_t user[4];
+	char cwd[128];      /* folder given with --dir, as text (empty = root) */
 } sys_data;
 
 // appinit

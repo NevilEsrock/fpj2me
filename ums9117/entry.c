@@ -383,6 +383,13 @@ void entry_main(char *image_addr, uint32_t image_size, uint32_t bss_size) {
 			if (!clust)
 				ERR_EXIT("!!! dir \"%s\" not found\n", name);
 			fatdata->curdir = clust;
+			{ /* remember the folder as text too, so programs can store full paths */
+				size_t cl = strlen(sys_data.cwd), nl = strlen(name);
+				if (!cl && name[0] != '/') sys_data.cwd[cl++] = '/';
+				if (name[0] == '/') cl = 0;
+				else if (cl && sys_data.cwd[cl - 1] != '/' && cl < sizeof sys_data.cwd - 1) sys_data.cwd[cl++] = '/';
+				if (cl + nl < sizeof sys_data.cwd) { memcpy(sys_data.cwd + cl, name, nl + 1); }
+			}
 #else
 			printf("dir option ignored\n");
 #endif

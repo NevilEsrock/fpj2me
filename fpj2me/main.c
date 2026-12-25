@@ -167,7 +167,16 @@ static void set_str(char *d, size_t n, const char *s) {
 }
 static int num_or_auto(const char *v) { return strcmp(v, "auto") ? atoi(v) : 0; }
 
+static int cfg_game;        /* 1 while reading a game's own APP.CFG */
+/* options that make no sense for one game (they decide where things are found or how the hardware is set up) */
+static int global_only_key(const char *k) {
+	static const char *const g[] = { "classpath", "data_dir", "data_folders", "swap", "swap_file", "swap_kb", "lcd_resolution", "lcd_commands", 0 };
+	for (int i = 0; g[i]; i++) if (!strcmp(k, g[i])) return 1;
+	return 0;
+}
 static void cfg_apply(const char *k, const char *v) {
+	if (!strncmp(k, "gui_", 4)) return;               /* settings of the optional GUI, not for the VM */
+	if (cfg_game && global_only_key(k)) { printf("APP.CFG: '%s' is not allowed here\n", k); return; }
 	if (!strcmp(k, "lcd_resolution")) set_str(cfg.lcd_res, sizeof cfg.lcd_res, v);
 	else if (!strcmp(k, "midlet_resolution")) set_str(cfg.midlet_res, sizeof cfg.midlet_res, v);
 	else if (!strcmp(k, "scale")) set_str(cfg.scale, sizeof cfg.scale, v);
@@ -211,7 +220,7 @@ static void cfg_create(const char *path) {
 static void cfg_load(const char *path) {
 	FILE *f = fopen(path, "rb");
 	char *buf, *p, *end; long n;
-	if (!f) { cfg_missing = 1; return; }
+	if (!f) { if (!cfg_game) cfg_missing = 1; return; }
 	buf = malloc(8193); n = buf ? fread(buf, 1, 8192, f) : 0; fclose(f);
 	if (!buf) return;
 	buf[n] = 0;
@@ -509,17 +518,9 @@ static void make_dirs(const char *path) {
 
 #endif
 
-/* Pick the folder (or file-name prefix) where this game keeps its saved data. */
-static void setup_data_dir(const char *jar) {
-	static char dir[200], pre[72];
-	char base[64], folder[72], old[16], probe[220]; const char *b = jar, *p; size_t n; FILE *f;
-	size_t dl = strlen(cfg.data_dir);
-#if LIBC_SDIO >= 3
-	fs_83 = 1;   /* FAT card: long names for new data, 8.3 names of older versions still found */
-	make_dirs(cfg.data_dir);
-#endif
-	fs_dir = cfg.data_dir;
-	if (!jar || !cfg.data_folders || dl > 100) return;
+/* The data folder of a game: data_dir + a name made from the jar's file name. folder gets the plain name. */
+static void game_dir_path(const char *jar, char *dir, size_t dn, char *folder) {
+	char base[64], old[16]; const char *b = jar, *p; size_t n;
 	for (p = jar; *p; p++) if (*p == '/' || *p == '\\') b = p + 1;
 	n = strlen(b);
 	if (n > 4 && !strcmp(b + n - 4, ".jar")) n -= 4;
@@ -527,24 +528,68 @@ static void setup_data_dir(const char *jar) {
 	memcpy(base, b, n); base[n] = 0;
 	fs_short83(base, old);
 	fs_longname(base, folder);
-	snprintf(dir, sizeof dir, "%s%s", cfg.data_dir, folder);
+	snprintf(dir, dn, "%s%s", cfg.data_dir, folder);
 #if LIBC_SDIO >= 3
 	{ /* a folder made by an older version (8.3 name) keeps being used if the long one doesn't exist yet */
-		char od[200]; snprintf(od, sizeof od, "%s%s/APP.TXT", cfg.data_dir, old);
+		char od[200], probe[220]; snprintf(od, sizeof od, "%s%s/APP.TXT", cfg.data_dir, old);
 		snprintf(probe, sizeof probe, "%s/APP.TXT", dir);
 		if (strcmp(old, folder)) {
 			FILE *t = fopen(probe, "rb");
 			if (t) fclose(t);
-			else if ((t = fopen(od, "rb"))) { fclose(t); snprintf(dir, sizeof dir, "%s%s", cfg.data_dir, old); }
+			else if ((t = fopen(od, "rb"))) { fclose(t); snprintf(dir, dn, "%s%s", cfg.data_dir, old); }
 		}
 	}
+#endif
+}
+
+/* The jar's full path, as stored in APP.TXT: a name without folder gets the folder the platform was started in (--dir). */
+static void full_jar_path(const char *jar, char *out, size_t n) {
+#if LIBC_SDIO >= 3
+	if (jar[0] != '/' && jar[0] != '\\') {
+		const char *c = sys_data.cwd; size_t cl = strlen(c);
+		snprintf(out, n, "%s%s%s", c, (cl && c[cl - 1] == '/') ? "" : "/", jar);
+		return;
+	}
+#endif
+	snprintf(out, n, "%s", jar);
+}
+
+/* The game's own settings (APP.CFG in its data folder) win over fpjvm.cfg and the launcher's parameters. */
+static void game_cfg_load(const char *jar) {
+	char dir[200], folder[72], path[230];
+	if (!jar || !cfg.data_folders || strlen(cfg.data_dir) > 100) return;
+#if LIBC_SDIO >= 3
+	fs_83 = 1;
+#endif
+	fs_dir = cfg.data_dir;
+	game_dir_path(jar, dir, sizeof dir, folder);
+	snprintf(path, sizeof path, "%s/APP.CFG", dir);
+	{ FILE *t = fopen(path, "rb"); if (!t) return; fclose(t); }
+	printf("game config: %s\n", path);
+	cfg_game = 1; cfg_load(path); cfg_game = 0;
+}
+
+/* Pick the folder (or file-name prefix) where this game keeps its saved data. */
+static void setup_data_dir(const char *jar) {
+	static char dir[200], pre[72];
+	char folder[72], probe[220], full[200]; FILE *f;
+	size_t dl = strlen(cfg.data_dir);
+#if LIBC_SDIO >= 3
+	fs_83 = 1;   /* FAT card: long names for new data, 8.3 names of older versions still found */
+	make_dirs(cfg.data_dir);
+#endif
+	fs_dir = cfg.data_dir;
+	if (!jar || !cfg.data_folders || dl > 100) return;
+	game_dir_path(jar, dir, sizeof dir, folder);
+#if LIBC_SDIO >= 3
 	fat_mkdir(dir);
 #endif
 	strcat(dir, "/");
 	snprintf(probe, sizeof probe, "%sAPP.TXT", dir);
+	full_jar_path(jar, full, sizeof full);
 	f = fopen(probe, "wb");
 	if (f) {
-		fwrite(jar, 1, strlen(jar), f);
+		fwrite(full, 1, strlen(full), f);
 		fclose(f);
 		fs_dir = dir;
 	} else {
@@ -612,6 +657,7 @@ static int fpjvm_main(int argc, char **argv) {
 			} else printf("cannot open %s\n", jar);
 		}
 	}
+	game_cfg_load(jar);
 	apply_direction();
 	if (cfg.lcd_cmds[0]) lcd_send_cmds(cfg.lcd_cmds);
 	swap_on = cfg.swap; set_str(swap_path, sizeof swap_path, cfg.swap_file); swap_cap = (uint32_t)cfg.swap_kb * 1024; swap_setup();
