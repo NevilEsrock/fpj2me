@@ -6,8 +6,21 @@ typedef struct { char name[48]; char sub[56]; char ver[12]; int proper; const ui
 typedef struct {            /* sizes derived from the screen */
 	int w, h, pad, f_body, f_bold, f_small, f_title, hdr_h, bar_h, row_h, icon;
 } ui_theme;
-enum { UI_BG = 0x0d1118, UI_CARD = 0x171f2d, UI_CARD2 = 0x1d2738, UI_ACC = 0x3b7bff, UI_ACC2 = 0x2457d6, UI_TXT = 0xe9eef7,
-       UI_DIM = 0x8b98ae, UI_HDR0 = 0x20314f, UI_HDR1 = 0x131c30, UI_RED = 0xe5534b, UI_GREEN = 0x3fb950, UI_LINE = 0x2a3650 };
+/* colour set; two are built in: dark and bright */
+typedef struct {
+	uint32_t bg, card, acc, txt, dim, hdr0, hdr1, hdr_txt, hdr_dim, line, sel_frame, on_sel, on_sel_dim, name, name_part, folder,
+	         bar0, bar1, bar_txt, bar_acc, pop_bg, pop_frame, pop_t0, pop_t1, pop_txt, pop_off, pop_off_sel, btn, sw_off, tile, scr_bg, scr_fg, dim_a;
+} ui_pal;
+extern const ui_pal ui_dark, ui_bright, *ui_p;
+void ui_set_theme(int bright);
+#define UI_BG (ui_p->bg)
+#define UI_CARD (ui_p->card)
+#define UI_ACC (ui_p->acc)
+#define UI_TXT (ui_p->txt)
+#define UI_DIM (ui_p->dim)
+#define UI_LINE (ui_p->line)
+#define UI_GREEN 0x3fb950
+#define UI_RED 0xe5534b
 void ui_theme_init(ui_theme *t, int w, int h, int row_h);
 void ui_clear(gd_t *g);
 void ui_header(gd_t *g, const ui_theme *t, const char *title, const char *right);

@@ -27,6 +27,7 @@ static void mk(int i, const char *n, const char *sub, const char *v, int proper,
 int main(int argc, char **argv) {
 	gd_t g; ui_theme t; int n = 12;
 	if (argc > 2) { W = atoi(argv[1]); H = atoi(argv[2]); }
+	if (argc > 3) ui_set_theme(atoi(argv[3]));
 	system("mkdir -p /tmp/gui_shots");
 	mk_icon(0, 0x2f7de1, 0x7a3fe0); mk_icon(1, 0xe0662f, 0xe0b52f); mk_icon(2, 0x2fa86a, 0x1f6f9a); mk_icon(3, 0xc0392b, 0x6c1d45); mk_icon(4, 0x16a085, 0x2c3e50); mk_icon(5, 0xf39c12, 0xd35400);
 	mk(0, "Space Raiders 3D", "space_raiders_240x320.jar", "1.0.4", 1, 0, 0);
