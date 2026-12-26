@@ -487,7 +487,7 @@ static void pm_text(int x, int y, const char *s, uint16_t col) {
 		if (ch < 32) ch = '?';
 		g = &pm_f->g[ch - 32]; bs = (g->w + 7) >> 3;
 		for (r = 0; r < g->h; r++) for (c = 0; c < g->w; c++)
-			if (pm_f->bits[g->off + r * bs + (c >> 3)] & (0x80 >> (c & 7))) pm_fill(x + g->xo + c, y + g->yo + r, 1, 1, col);
+			if (pm_f->bits[g->off + r * bs + (c >> 3)] & (0x80 >> (c & 7))) pm_fill(x + g->xo + c, y + g->yo + r - pm_f->ascent, 1, 1, col);
 		x += g->adv;
 	}
 }

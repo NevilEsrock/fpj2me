@@ -88,14 +88,17 @@ static int remap(int k) {
 	return k;
 }
 /* Next key press. Arrow keys repeat while held; OK held for half a second comes back with KEY_LONG. */
+static int (*idle_fn)(void);     /* set while the main screen waits for a key: loads one icon at a time when nothing is pressed */
 static int get_key(void) {
 	static int held, ok_wait, ok_swallow; static uint32_t held_t, next_rep, ok_t;
+	{ uint32_t t = genv_ms() + 300; if (held && (int32_t)(next_rep - t) < 0) next_rep = t; }   /* a slow redraw must not turn into key repeats */
 	for (;;) {
 		int key, down; uint32_t now = genv_ms();
 		if (genv_event(&key, &down)) {
 			key = remap(key & 0x7fff);
 			if (down) {
 				if (key == K_OK) { ok_wait = 1; ok_t = now; held = 0; }
+				else if (key == held) { /* the same key again without a release: not a new press */ }
 				else { held = key; held_t = now; next_rep = now + 380; return key; }
 			} else {
 				if (key == K_OK) { if (ok_wait) { ok_wait = 0; return K_OK; } ok_swallow = 0; }
@@ -106,6 +109,7 @@ static int get_key(void) {
 		if (ok_wait && now - ok_t >= 500) { ok_wait = 0; ok_swallow = 1; return K_OK | KEY_LONG; }
 		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 85; return held; }
 		(void)held_t; (void)ok_swallow;
+		if (idle_fn && !held && !ok_wait && idle_fn()) return 0;
 		genv_sleep(8);
 	}
 }
@@ -282,23 +286,34 @@ static void scan(void) {
 	if (sel >= nct) sel = nct ? nct - 1 : 0;
 }
 /* load the icon pictures of the entries on screen (a few at a time, others are dropped) */
-static void load_icons(int first, int count, int size) {
+static int icon_first, icon_count, icon_size;
+static void icon_window(int first, int count, int size) {       /* which icons may stay in memory; frees the others */
+	icon_first = first; icon_count = count; icon_size = size;
 	for (int i = 0; i < nct; i++) {
 		content *c = &ct[i];
-		int want = i >= first && i < first + count && c->it.proper;
-		if (!want || c->isz != size) { if (c->icon) { free(c->icon); free(c->ialpha); c->icon = NULL; c->ialpha = NULL; c->it.icon = NULL; } if (!want) continue; }
-		if (c->icon || c->isz == -size) continue;
+		int want = size > 8 && i >= first && i < first + count && c->it.proper;
+		if (c->icon && (!want || c->isz != size)) { free(c->icon); free(c->ialpha); c->icon = NULL; c->ialpha = NULL; c->it.icon = NULL; c->isz = 0; }
+	}
+}
+/* loads the next missing icon of the window; 1 when the picture changed */
+static int load_one_icon(void) {
+	int size = icon_size;
+	if (s_view == 2 || size <= 8) return 0;
+	for (int i = icon_first; i < icon_first + icon_count && i < nct; i++) {
+		content *c = &ct[i];
+		if (!c->it.proper || c->icon || c->isz == -size) continue;
 		{ char p[300], q[300]; uint32_t l; uint8_t *d;
 		  snprintf(p, sizeof p, "%s", data_dir); trim_slash(p); join(q, sizeof q, p, c->folder); join(p, sizeof p, q, "icon.png");
 		  d = (uint8_t *)slurp_file(p, &l, 200000);
 		  c->isz = -size;                      /* tried; do not try again for this size */
 		  if (d) {
 			uint16_t *px = malloc(size * size * 2); uint8_t *al = malloc(size * size);
-			if (px && al && png_icon(d, l, size, px, al)) { c->icon = px; c->ialpha = al; c->isz = size; c->it.icon = px; c->it.iw = c->it.ih = size; c->it.alpha = al; }
-			else { free(px); free(al); }
-			free(d);
+			if (px && al && png_icon(d, l, size, px, al)) { c->icon = px; c->ialpha = al; c->isz = size; c->it.icon = px; c->it.iw = c->it.ih = size; c->it.alpha = al; free(d); return 1; }
+			free(px); free(al); free(d);
 		  } }
+		return 0;      /* one file per idle call */
 	}
+	return 0;
 }
 
 /* ------------------------------------------------------------------ main screen */
@@ -318,14 +333,15 @@ static void fix_top(void) {
 	} else { if (sel < top) top = sel; if (sel >= top + per) top = sel - per + 1; }
 	if (top < 0) top = 0;
 }
+static int items_n = -1;
 static void sync_items(void) {
-	free(items_view); items_view = malloc((nct ? nct : 1) * sizeof(ui_item));
+	if (items_n != nct) { free(items_view); items_view = malloc((nct ? nct : 1) * sizeof(ui_item)); items_n = nct; }
 	for (int i = 0; i < nct; i++) items_view[i] = ct[i].it;
 }
 static void draw_main(void) {
 	char cnt[24]; int per, ic;
 	fix_top(); view_geometry(&per, &ic);
-	if (s_view != 2 && ic > 8) load_icons(top, per + 1, ic);
+	icon_window(top, per + 1, s_view == 2 ? 0 : ic);
 	sync_items();
 	snprintf(cnt, sizeof cnt, "%d midlets", nct);
 	ui_clear(&g);
@@ -577,7 +593,7 @@ static int content_menu(void) {
 	content *t;
 	if (!nct) return 0;
 	t = &ct[sel];
-	en[0] = en[1] = en[3] = en[4] = 1; en[2] = t->it.proper || t->has_path || t->has_mf;
+	en[0] = en[1] = en[3] = en[4] = 1; en[2] = 1;      /* also for partial contents: the data folder exists, so APP.CFG can be written there */
 	if (s_view == 2) { en[0] = en[2] = en[3] = 0; en[4] = 0; }
 	c = choose(redraw_bg, t->it.name, m, en, 5, 0);
 	if (c == 0) return run_content(t);
@@ -629,7 +645,9 @@ const char *gui_run(void) {
 	load_settings(); scan();
 	for (;;) {
 		draw_main(); present();
-		k = get_key(); view_geometry(&per, &ic);
+		idle_fn = load_one_icon; k = get_key(); idle_fn = NULL;
+		if (!k) continue;       /* an icon arrived: draw again */
+		view_geometry(&per, &ic);
 		if (k == K_UP) { if (s_view == 1) { if (sel >= s_cols) sel -= s_cols; } else if (sel > 0) sel--; }
 		else if (k == K_DOWN) { if (s_view == 1) { if (sel + s_cols < nct) sel += s_cols; else if (sel < nct - 1 && sel / s_cols < (nct - 1) / s_cols) sel = nct - 1; } else if (sel < nct - 1) sel++; }
 		else if (k == K_LEFT) { if (s_view == 1) { if (sel > 0) sel--; } else sel = sel > per ? sel - per : 0; }

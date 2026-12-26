@@ -11,8 +11,9 @@ static int W = 240, H = 320; static uint16_t *fb; static char root[200] = "/tmp/
 static const char *script; static int frame, tms;
 uint16_t *genv_fb(int *w, int *h) { if (!fb) { const char *e; if ((e = getenv("FPG_W"))) W = atoi(e); if ((e = getenv("FPG_H"))) H = atoi(e); if ((e = getenv("FPG_ROOT"))) snprintf(root, sizeof root, "%s", e);
 	fb = calloc(W * H, 2); script = getenv("FPG_KEYS"); snprintf(dd, sizeof dd, "%s/data/", root); snprintf(cfg, sizeof cfg, "%s/fpjvm.cfg", root); } *w = W; *h = H; return fb; }
-void genv_present(void) { char n[100]; FILE *f; snprintf(n, sizeof n, "/tmp/guihost_%03d.ppm", frame++); f = fopen(n, "wb"); fprintf(f, "P6\n%d %d\n255\n", W, H);
-	for (int i = 0; i < W * H; i++) { int p = fb[i]; fputc((p >> 8 & 0xf8) | (p >> 13), f); fputc((p >> 3 & 0xfc) | (p >> 9 & 3), f); fputc((p << 3 & 0xf8) | (p >> 2 & 7), f); } fclose(f); }
+#include <time.h>
+static double lastt; void genv_present(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC,&ts); double t=ts.tv_sec*1000.0+ts.tv_nsec/1e6; if (getenv("FPG_TIME")) fprintf(stderr,"frame draw %.2f ms\n", t-lastt); if (getenv("FPG_NOPPM")) { lastt=t; return; } char n[100]; FILE *f; snprintf(n, sizeof n, "/tmp/guihost_%03d.ppm", frame++); f = fopen(n, "wb"); fprintf(f, "P6\n%d %d\n255\n", W, H);
+	for (int i = 0; i < W * H; i++) { int p = fb[i]; fputc((p >> 8 & 0xf8) | (p >> 13), f); fputc((p >> 3 & 0xfc) | (p >> 9 & 3), f); fputc((p << 3 & 0xf8) | (p >> 2 & 7), f); } fclose(f); clock_gettime(CLOCK_MONOTONIC,&ts); lastt=ts.tv_sec*1000.0+ts.tv_nsec/1e6; }
 static int pend = -1;
 int genv_event(int *key, int *down) {
 	static int up_pending, hold; char tok[16]; int n = 0; static const char *p;
