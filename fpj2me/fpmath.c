@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* fpmath: freestanding libm subset, strtod and exact shortest-digit formatting. */
 #define FPMATH_PC 1
 #include "fpmath.h"

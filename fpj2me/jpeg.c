@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* Baseline (sequential Huffman, 8-bit) JPEG decoder for fpj2me. Public domain.
    Output is RGB565. Supports grayscale and YCbCr with 1x1, 2x1, 1x2 and 2x2 luma sampling, restart intervals.
    Progressive, arithmetic-coded and 4-component (CMYK) files are rejected. */

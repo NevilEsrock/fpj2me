@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* lcdui.c - native 2D graphics for javax.microedition.lcdui (RGB565 surfaces), PNG, fonts, screen scaling. */
 #include "vm.h"
 #include "fontdata.h"
@@ -877,3 +878,6 @@ struct { const char *key; native_fn fn; } gfx_natives[] = {
     { "javax/microedition/rms/Fs.exists(Ljava/lang/String;)Z", g_fsExists },
     { NULL, NULL }
 };
+
+/* closes the swap file (the VM is being reset for another game) */
+void lcdui_shutdown(void) { if (swf) fclose(swf); if (swr) fclose(swr); swf = swr = NULL; }

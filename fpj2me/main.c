@@ -12,6 +12,9 @@
 
 /* ------------------------------------------------------------ platform */
 static uint64_t pause_off;
+static int fp_loop;         /* 1 while the GUI loop is on: the end of a game goes back to the GUI instead of ending the program */
+static int fp_terminate;    /* set by Terminate / power key: really leave the program */
+static void *vm_jb[5];      /* __builtin_setjmp buffer of main() */
 uint64_t plat_time_ms(void) {
 	static uint32_t last; static uint32_t hi;
 	uint32_t t = sys_timer_ms();
@@ -43,7 +46,7 @@ void plat_write(int fd, const char *buf, int n) {
 #endif
 }
 static void wait_key_sd(void);
-void plat_exit(int code) { if (code) { con_gfx = 0; con_draw(); } jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); exit(code); }
+void plat_exit(int code) { if (code) { con_gfx = 0; con_draw(); } jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); if (fp_loop && !fp_terminate) __builtin_longjmp(vm_jb, 1); exit(code); }
 extern unsigned pf_idle_ms, pf_idle_n; unsigned pf_yh_n[34], pf_yh_ms[34], pf_idle_tid_ms[16]; extern unsigned pf_wake_tid;
 uint64_t plat_time_ms(void);
 void plat_yield_ms(uint32_t ms) { uint64_t t = plat_time_ms(); sys_wait_ms(ms); unsigned d = (unsigned)(plat_time_ms() - t); pf_idle_ms += d; pf_idle_n++; unsigned b = ms > 32 ? 33 : ms; pf_yh_n[b]++; pf_yh_ms[b] += d; pf_idle_tid_ms[pf_wake_tid & 15] += d; }
@@ -389,7 +392,7 @@ int plat_key_poll(int *code, int *down) {
 		if (type == EVENT_KEYDOWN && key == (0x01 | 0x8000)) { pause_menu(); return 0; }
 	}
 	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) { *code = key_remap(key & 0x7fff); *down = type == EVENT_KEYDOWN; return 1; }
-	if (type == EVENT_QUIT) plat_exit(0);
+	if (type == EVENT_QUIT) { fp_terminate = 1; plat_exit(0); }
 	return 0;
 }
 
@@ -496,7 +499,7 @@ static int pm_wait_key(void) {      /* raw key code of the next key press */
 	for (;;) {
 		int t = sys_event(&key);
 		if (t == EVENT_KEYDOWN) return key;
-		if (t == EVENT_QUIT) plat_exit(0);
+		if (t == EVENT_QUIT) { fp_terminate = 1; plat_exit(0); }
 		if (t == EVENT_END) sys_wait_ms(20);
 	}
 }
@@ -581,9 +584,9 @@ static void pause_menu(void) {
 				pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + lh, "the whole program.", 0xffff);
 				pm_text(bx + 8, by + bh - pm_f->height - 2 + pm_f->ascent - 2, "OK: yes   other: no", PM_RGB(150, 170, 200));
 				pm_show();
-				if ((key_remap(pm_wait_key() & 0x7fff)) == 0x0d) { free(save); plat_exit(0); }
+				if ((key_remap(pm_wait_key() & 0x7fff)) == 0x0d) { free(save); fp_terminate = 1; plat_exit(0); }
 			}
-			if (sel == 4 && fp_gui_mode) { fp_exit_to_gui = 1; free(save); plat_exit(0); }
+			if (sel == 4 && fp_gui_mode) { fp_exit_to_gui = 1; free(save); plat_exit(0); }   /* back to the GUI: main() resets the VM */
 		}
 	}
 	for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
@@ -752,7 +755,7 @@ void genv_present(void) {
 int genv_event(int *key, int *down) {
 	int k, type = sys_event(&k);
 	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) { *key = key_remap(k & 0x7fff); *down = type == EVENT_KEYDOWN; return 1; }
-	if (type == EVENT_QUIT) plat_exit(0);
+	if (type == EVENT_QUIT) { fp_terminate = 1; plat_exit(0); }
 	return 0;
 }
 uint32_t genv_ms(void) { return sys_timer_ms(); }
@@ -834,8 +837,10 @@ static int fpjvm_main(int argc, char **argv) {
 	if (gui) {   /* the optional front-end: pick a game, then carry on as if it had been given with -jar */
 		extern const char *gui_run(void);
 		if (!framebuf && !gfx_init()) return 1;
+		fp_loop = 1;
 		jar = gui_run();
 		if (!jar) return 0;
+		fp_gui_mode = 1;
 		cfg_load(cfgpath);      /* the GUI may have changed fpjvm.cfg */
 		for (int q = 0; q < nov; q++) cfg_apply(ov_k[q], ov_v[q]);
 	}
@@ -948,6 +953,7 @@ static int fpjvm_main(int argc, char **argv) {
 	root_pop(1);
 	i = vm_run_main(mc, mm, arr);
 	fflush(stdout);
+	if (fp_loop) plat_exit(i);        /* GUI loop: back to the GUI */
 	return i;
 }
 
@@ -1007,6 +1013,23 @@ int main(int argc, char **argv) {
 	return 0;
 }
 #else
+/* ------------------------------------------------------------ resetting the VM for another game (GUI loop) */
+extern char __vmdata_start[], __vmdata_end[], __vmbss_start[], __vmbss_end[];
+extern void mem_shutdown(void), res_shutdown(void), lcdui_shutdown(void), m3g_shutdown(void);
+static char *vm_snap; static struct cfg cfg_pristine; static int have_pristine;
+static void vm_snapshot(void) {
+	size_t n = (size_t)(__vmdata_end - __vmdata_start);
+	if (n && !vm_snap) { vm_snap = malloc(n); if (vm_snap) memcpy(vm_snap, __vmdata_start, n); }
+	if (!have_pristine) { cfg_pristine = cfg; have_pristine = 1; }
+}
+/* the game is over: give back what the VM holds and put every variable of the VM modules back to its start-up value */
+static void vm_reset(void) {
+	mem_shutdown(); res_shutdown(); lcdui_shutdown(); m3g_shutdown();
+	if (vm_snap) memcpy(__vmdata_start, vm_snap, (size_t)(__vmdata_end - __vmdata_start));
+	memset(__vmbss_start, 0, (size_t)(__vmbss_end - __vmbss_start));
+	cfg = cfg_pristine; cfg_game = 0; cfg_missing = 0; key_turn = 0; con_gfx = 0; con_view = 0; fp_exit_to_gui = 0;
+	if (refresh_busy) { sys_wait_refresh(); refresh_busy = 0; }
+}
 int main(int argc, char **argv) {
 	int rc;
 #if LIBC_SDIO >= 3
@@ -1015,7 +1038,11 @@ int main(int argc, char **argv) {
 		fflush(stdout); wait_key_sd(); return 2;
 	}
 #endif
-	rc = fpjvm_main(argc, argv);
+	vm_snapshot();
+	for (;;) {
+		if (!__builtin_setjmp(vm_jb)) { rc = fpjvm_main(argc, argv); break; }
+		vm_reset();       /* back from a game started by the GUI: reset, then the GUI is loaded again */
+	}
 	if (rc) wait_key_sd();
 	return rc;
 }

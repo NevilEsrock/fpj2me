@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* thread.c - green threads, monitors and the scheduler */
 #include "vm.h"
 

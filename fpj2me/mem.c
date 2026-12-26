@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* mem.c - metadata arena, object heap and conservative mark-sweep GC */
 #include "vm.h"
 #include <stdarg.h>
@@ -41,7 +42,15 @@ static void *big_alloc(size_t n) {
 #endif
 }
 
+static void *heap_raw;
 static int meta_grow(size_t n);
+/* gives both arenas back (the VM is being reset for another game) */
+void mem_shutdown(void) {
+#if !defined(__x86_64__)
+    free(meta_base); free(heap_raw);
+#endif
+    meta_base = NULL; heap_raw = NULL;
+}
 void *meta_alloc(size_t n) {
     n = (n + 7) & ~(size_t)7;
     if (meta_ptr + n > meta_end && !meta_grow(n)) die("out of metadata memory");
@@ -58,7 +67,7 @@ void mem_init(size_t meta_bytes, size_t heap_bytes, size_t stack_words) {
     meta_base = meta_ptr = big_alloc(meta_bytes);
     meta_end = meta_base + meta_bytes; meta_total0 = meta_bytes;
     heap_bytes &= ~(size_t)7;
-    uint8_t *h = big_alloc(heap_bytes + 8);
+    uint8_t *h = big_alloc(heap_bytes + 8); heap_raw = h;
     heap_lo = (P2R(h) + 7) & ~7u;
     heap_hi = heap_lo + (uint32_t)heap_bytes;
     ngran = (uint32_t)(heap_bytes >> 3);

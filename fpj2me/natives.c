@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* natives.c - native methods of the runtime library, string helpers, VM bootstrap */
 #include "vm.h"
 #include "fpmath.h"

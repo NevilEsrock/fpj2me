@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* m3g.c - software 3D renderer for javax.microedition.m3g (fixed point, no FPU needed per pixel).
    Pipeline: vertices -> clip space (int64) -> frustum clip -> screen (x,y in 1/16 pixel) -> scan conversion with
    gradients (depth, colour, texture, optional perspective correction in 16-pixel chunks). */
@@ -1726,3 +1727,9 @@ struct { const char *key; native_fn fn; } m3g_natives[] = {
     { "javax/microedition/m3g/N3.render([S[S[I[F[S[B[B[S[B[S[B[I[I)V", n3_render },
     { NULL, NULL }
 };
+
+/* frees the 3D work buffers and closes the capture file (the VM is being reset for another game) */
+void m3g_shutdown(void) {
+    free(lr_pix); free(lr_dep); lr_pix = lr_dep = NULL; free(g_tv); free(g_pv); free(g_pvok); g_tv = NULL; g_pv = NULL; g_pvok = NULL; g_cap = 0;
+    if (cap_f) fclose(cap_f); cap_f = NULL;
+}

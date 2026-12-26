@@ -638,7 +638,7 @@ static int main_menu(void) {
 }
 
 /* ------------------------------------------------------------------ entry */
-const char *gui_run(void) {
+static const char *gui_loop(void) {
 	int k, per, ic;
 	sc_screen();
 	snprintf(data_dir, sizeof data_dir, "%s", genv_data_dir());
@@ -658,4 +658,14 @@ const char *gui_run(void) {
 		else if (k == K_OK && nct) { char d[300]; content_dir(&ct[sel], d, sizeof d); (void)d; if (ct[sel].it.proper && run_content(&ct[sel])) return jar_out; }
 		else if (k == (K_OK | KEY_LONG)) { if (content_menu()) return jar_out; }
 	}
+}
+
+/* everything the GUI holds in memory goes back before a game starts (the game gets the same memory as without the GUI) */
+static void gui_release(void) {
+	free_icons(); free(ct); ct = NULL; nct = 0; free(items_view); items_view = NULL; items_n = -1; icon_count = 0;
+}
+const char *gui_run(void) {
+	const char *r = gui_loop();
+	gui_release();
+	return r;
 }

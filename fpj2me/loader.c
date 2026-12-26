@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* loader.c - class file parser, linker, lookup */
 #include "vm.h"
 

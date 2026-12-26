@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* res.c - resource sources: directories and .jar (zip) files, with a small inflate. */
 #include "vm.h"
 
@@ -333,4 +334,15 @@ uint8_t *res_jar_read(const char *path, const char *name, uint32_t *len) {
     for (int i = 0; i < s.nent; i++) free(s.ent[i].name);
     free(s.ent); free(s.hash); fclose(s.f);
     return buf;
+}
+
+/* closes every source and frees its tables (the VM is being reset for another game) */
+void res_shutdown(void) {
+    for (int i = 0; i < nsrc; i++) {
+        Src *s = &srcs[i];
+        if (s->f) fclose(s->f);
+        for (int k = 0; k < s->nent; k++) free(s->ent[k].name);
+        free(s->ent); free(s->hash); free(s->path);
+    }
+    nsrc = 0; memset(srcs, 0, sizeof srcs);
 }

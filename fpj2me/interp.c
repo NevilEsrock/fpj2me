@@ -1,3 +1,4 @@
+#include "vmstate.h"
 /* interp.c - bytecode interpreter (software handlers for every opcode) */
 #include "vm.h"
 #include "fpmath.h"
