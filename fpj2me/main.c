@@ -833,6 +833,7 @@ static int fpjvm_main(int argc, char **argv) {
 	}
 	if (gui) {   /* the optional front-end: pick a game, then carry on as if it had been given with -jar */
 		extern const char *gui_run(void);
+		if (!framebuf && !gfx_init()) return 1;
 		jar = gui_run();
 		if (!jar) return 0;
 		cfg_load(cfgpath);      /* the GUI may have changed fpjvm.cfg */
