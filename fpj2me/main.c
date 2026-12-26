@@ -13,6 +13,8 @@
 /* ------------------------------------------------------------ platform */
 static uint64_t pause_off;
 static int fp_loop;         /* 1 while the GUI loop is on: the end of a game goes back to the GUI instead of ending the program */
+static const char *fp_next_jar;   /* a game picked in the GUI while another one was suspended */
+static char fp_cur_jar[220];     /* jar of the running game (only set when started by the GUI) */
 static int fp_terminate;    /* set by Terminate / power key: really leave the program */
 static void *vm_jb[5];      /* __builtin_setjmp buffer of main() */
 uint64_t plat_time_ms(void) {
@@ -577,6 +579,22 @@ static void pause_menu(void) {
 				con_toggle();
 				if (con_view) { pm_wait_key(); con_toggle(); }
 			}
+			if (sel == 1) {   /* Suspend: the GUI (kept in RAM) over the frozen game; Resume brings the picture back */
+				extern const char *gui_suspended(const char *jar);
+				size_t fn = (size_t)lcd_w * lcd_h * 2; uint16_t *fsave = plat_can_alloc(fn + 8192) ? malloc(fn) : NULL;
+				const char *nj; int kt = key_turn;
+				if (!fsave) continue;
+				for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
+				memcpy(fsave, framebuf, fn);
+				key_turn = 0;
+				nj = gui_suspended(fp_cur_jar);
+				key_turn = kt;
+				if (nj) { fp_next_jar = nj; free(fsave); free(save); plat_exit(0); }   /* another game: main() resets the VM and starts it */
+				memcpy(framebuf, fsave, fn); free(fsave); free(save);
+				pm_show();
+				pause_off += sys_timer_ms() - t0;
+				return;
+			}
 			if (sel == 3) pm_stats(bx, by, bw, bh);
 			if (sel == 5) {
 				pm_box(bx, by, bw, bh, "Terminate?");
@@ -835,12 +853,13 @@ static int fpjvm_main(int argc, char **argv) {
 		}
 	}
 	if (gui) {   /* the optional front-end: pick a game, then carry on as if it had been given with -jar */
-		extern const char *gui_run(void);
+		extern const char *gui_run(void); extern int gui_keeps(void);
 		if (!framebuf && !gfx_init()) return 1;
 		fp_loop = 1;
-		jar = gui_run();
+		if (fp_next_jar) { jar = fp_next_jar; fp_next_jar = NULL; }   /* chosen over a suspended game: the GUI is still in RAM */
+		else jar = gui_run();
 		if (!jar) return 0;
-		fp_gui_mode = 1;
+		fp_gui_mode = 1; fp_gui_retained = gui_keeps(); set_str(fp_cur_jar, sizeof fp_cur_jar, jar);
 		cfg_load(cfgpath);      /* the GUI may have changed fpjvm.cfg */
 		for (int q = 0; q < nov; q++) cfg_apply(ov_k[q], ov_v[q]);
 	}

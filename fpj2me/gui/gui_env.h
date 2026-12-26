@@ -15,3 +15,6 @@ void genv_full_path(const char *jar, char *out, size_t n);
 int genv_stats(char lines[][48], int max);        /* lines for the System Stats page */
 const char *gui_run(void);                       /* the GUI: returns the jar to run, or NULL to quit */
 #endif
+
+int gui_keeps(void);                       /* the GUI stays in RAM while a game runs (gui_keep) */
+const char *gui_suspended(const char *jar); /* the GUI over a suspended game: NULL = resume, else the jar to start */

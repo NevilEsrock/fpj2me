@@ -63,7 +63,7 @@ typedef struct {
 } content;
 static gd_t g; static ui_theme th; static int W, H;
 static content *ct; static int nct, sel, top;
-static int s_view, s_cols, s_rows, s_row_h, s_show_jar, s_sort;
+static int s_view, s_cols, s_rows, s_row_h, s_show_jar, s_sort, s_keep;
 static char data_dir[120], cfgp[200], jar_out[220], last_dir[200] = "/";
 static int numpad = 1;
 
@@ -76,6 +76,7 @@ static void load_settings(void) {
 	s_view = s_get("gui_view", b, sizeof b) ? (!strcmp(b, "grid") ? 1 : !strcmp(b, "folder") ? 2 : 0) : 0;
 	s_cols = s_int("gui_grid_cols", W >= 200 ? 3 : 2); s_rows = s_int("gui_grid_rows", W >= 200 ? 3 : 2);
 	s_row_h = s_int("gui_row_h", 0); s_show_jar = s_int("gui_show_jar", 1);
+	s_keep = s_int("gui_keep", 0);
 	s_sort = s_get("gui_sort", b, sizeof b) && !strcmp(b, "folder");
 	if (s_cols < 1) s_cols = 1; if (s_cols > 6) s_cols = 6; if (s_rows < 1) s_rows = 1; if (s_rows > 6) s_rows = 6;
 	if (s_get("gui_last_dir", last_dir, sizeof last_dir) == 0) strcpy(last_dir, "/");
@@ -338,19 +339,21 @@ static void sync_items(void) {
 	if (items_n != nct) { free(items_view); items_view = malloc((nct ? nct : 1) * sizeof(ui_item)); items_n = nct; }
 	for (int i = 0; i < nct; i++) items_view[i] = ct[i].it;
 }
+static char susp_name[64];      /* set while a game is suspended: the GUI is shown on top of it */
 static void draw_main(void) {
 	char cnt[24]; int per, ic;
 	fix_top(); view_geometry(&per, &ic);
 	icon_window(top, per + 1, s_view == 2 ? 0 : ic);
 	sync_items();
 	snprintf(cnt, sizeof cnt, "%d midlets", nct);
+	if (susp_name[0]) snprintf(cnt, sizeof cnt, "paused: %s", susp_name);
 	ui_clear(&g);
 	ui_header(&g, &th, s_view == 2 ? "FPJVM  folders" : "FPJVM", cnt);
 	if (!nct) { gd_text_c(&g, th.f_body, W / 2, H / 2 - 20, W - 20, "No midlets yet", UI_TXT); gd_text_c(&g, th.f_small, W / 2, H / 2, W - 20, "Menu > New MIDlet", UI_DIM); }
 	else if (s_view == 0) ui_list(&g, &th, items_view, nct, sel, top, s_show_jar);
 	else if (s_view == 1) ui_grid(&g, &th, items_view, nct, sel, top, s_cols, s_rows);
 	else ui_plain_list(&g, &th, items_view, nct, sel, top);
-	ui_softbar(&g, &th, "Menu", nct ? "Run" : NULL, "Exit");
+	ui_softbar(&g, &th, "Menu", nct ? "Run" : NULL, susp_name[0] ? "Resume" : "Exit");
 }
 static void redraw_bg(void) { draw_main(); }
 
@@ -585,6 +588,7 @@ static int run_content(content *c) {
 		message(redraw_bg, "Jar not found", c->has_path ? "The jar is not at the saved path. Use 'Refresh MIDlet data' to point to it." : "The full jar path is not saved. Use 'Refresh MIDlet data' first.");
 		return 0;
 	}
+	if (susp_name[0] && !confirm(redraw_bg, "Start another game?", "The paused game is closed.", "Start")) return 0;
 	set_str(jar_out, sizeof jar_out, c->jar); return 1;
 }
 static int content_menu(void) {
@@ -615,6 +619,7 @@ static int new_midlet(void) {
 	if (!browse(jar, sizeof jar, "New MIDlet")) return 0;
 	c = dialog(redraw_bg, "New MIDlet", base_name(jar), b, 3, 0);
 	if (c < 0 || c == 2) return 0;
+	if (susp_name[0] && !confirm(redraw_bg, "Start another game?", "The paused game is closed.", "Start")) return 0;
 	if (!before_first_run(jar, folder, sizeof folder)) { message(redraw_bg, "Failed", "Could not make the data folder."); return 0; }
 	scan();
 	for (i = 0; i < nct; i++) if (!strcmp(ct[i].folder, folder)) { sel = i; break; }
@@ -638,11 +643,11 @@ static int main_menu(void) {
 }
 
 /* ------------------------------------------------------------------ entry */
-static const char *gui_loop(void) {
+static const char *gui_loop(int suspended) {
 	int k, per, ic;
 	sc_screen();
 	snprintf(data_dir, sizeof data_dir, "%s", genv_data_dir());
-	load_settings(); scan();
+	load_settings(); if (!suspended || !nct) scan();
 	for (;;) {
 		draw_main(); present();
 		idle_fn = load_one_icon; k = get_key(); idle_fn = NULL;
@@ -652,7 +657,7 @@ static const char *gui_loop(void) {
 		else if (k == K_DOWN) { if (s_view == 1) { if (sel + s_cols < nct) sel += s_cols; else if (sel < nct - 1 && sel / s_cols < (nct - 1) / s_cols) sel = nct - 1; } else if (sel < nct - 1) sel++; }
 		else if (k == K_LEFT) { if (s_view == 1) { if (sel > 0) sel--; } else sel = sel > per ? sel - per : 0; }
 		else if (k == K_RIGHT) { if (s_view == 1) { if (sel < nct - 1) sel++; } else sel = sel + per < nct ? sel + per : (nct ? nct - 1 : 0); }
-		else if (k == K_RSOFT) { if (confirm(redraw_bg, "Exit", "Leave FPJVM?", "Exit")) return NULL; }
+		else if (k == K_RSOFT) { if (suspended) return NULL; if (confirm(redraw_bg, "Exit", "Leave FPJVM?", "Exit")) return NULL; }
 		else if (k == K_LSOFT) { if (main_menu()) return jar_out; }
 		else if (k == K_OK && nct && s_view != 2) { if (run_content(&ct[sel])) return jar_out; }
 		else if (k == K_OK && nct) { char d[300]; content_dir(&ct[sel], d, sizeof d); (void)d; if (ct[sel].it.proper && run_content(&ct[sel])) return jar_out; }
@@ -661,11 +666,23 @@ static const char *gui_loop(void) {
 }
 
 /* everything the GUI holds in memory goes back before a game starts (the game gets the same memory as without the GUI) */
+int gui_keeps(void) { return s_keep; }
 static void gui_release(void) {
 	free_icons(); free(ct); ct = NULL; nct = 0; free(items_view); items_view = NULL; items_n = -1; icon_count = 0;
 }
 const char *gui_run(void) {
-	const char *r = gui_loop();
-	gui_release();
+	const char *r = gui_loop(0);
+	if (!s_keep || !r) gui_release();
+	return r;
+}
+/* The GUI on top of a suspended game: returns NULL to resume it, or the jar of another game to start (the suspended one is closed). */
+const char *gui_suspended(const char *jar) {
+	const char *r; int i;
+	susp_name[0] = 0;
+	if (jar) { const char *b = base_name(jar); set_str(susp_name, sizeof susp_name, b);
+		for (i = 0; i < nct; i++) if (!strcmp(ct[i].jar, jar)) { set_str(susp_name, sizeof susp_name, ct[i].it.name); break; } }
+	if (!susp_name[0]) strcpy(susp_name, "game");
+	r = gui_loop(1);
+	susp_name[0] = 0;
 	return r;
 }
