@@ -22,12 +22,15 @@ SECTIONS {
 		__init_array_end = .;
 
 		*(.rodata .rodata.* .gnu.linkonce.r.*)
+		/* the VM's own variables (see fpj2me/vmstate.h) */
+		. = ALIGN(4); __vmdata_start = .; *(vmdata) . = ALIGN(4); __vmdata_end = .;
 		*(.data .data.* .gnu.linkonce.d.*)
 		. = ALIGN(64); /* to properly align the second stage */
 		__image_end = .;
 	}
 	.bss : {
 		__bss_start = .;
+		. = ALIGN(4); __vmbss_start = .; *(vmbss) . = ALIGN(4); __vmbss_end = .;
 		*(.bss .bss.* .gnu.linkonce.b.*) *(COMMON)
 		. = ALIGN(4);
 		__bss_end = .;
