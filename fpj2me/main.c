@@ -16,7 +16,8 @@ static int fp_loop;         /* 1 while the GUI loop is on: the end of a game goe
 static const char *fp_next_jar;   /* a game picked in the GUI while another one was suspended */
 static char fp_cur_jar[220];     /* jar of the running game (only set when started by the GUI) */
 static int fp_terminate;    /* set by Terminate / power key: really leave the program */
-static void *vm_jb[5];      /* __builtin_setjmp buffer of main() */
+static unsigned vm_jb[10];   /* setjmp buffer of main() (fp_setjmp in jz_asm.s) */
+extern int fp_setjmp(unsigned *buf); extern void fp_longjmp(unsigned *buf, int val);
 uint64_t plat_time_ms(void) {
 	static uint32_t last; static uint32_t hi;
 	uint32_t t = sys_timer_ms();
@@ -48,7 +49,7 @@ void plat_write(int fd, const char *buf, int n) {
 #endif
 }
 static void wait_key_sd(void);
-void plat_exit(int code) { if (code) { con_gfx = 0; con_draw(); } jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); if (fp_loop && !fp_terminate) __builtin_longjmp(vm_jb, 1); exit(code); }
+void plat_exit(int code) { if (code) { con_gfx = 0; con_draw(); } jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); if (fp_loop && !fp_terminate) { printf("back to the GUI\n"); fp_longjmp(vm_jb, 1); } exit(code); }
 extern unsigned pf_idle_ms, pf_idle_n; unsigned pf_yh_n[34], pf_yh_ms[34], pf_idle_tid_ms[16]; extern unsigned pf_wake_tid;
 uint64_t plat_time_ms(void);
 void plat_yield_ms(uint32_t ms) { uint64_t t = plat_time_ms(); sys_wait_ms(ms); unsigned d = (unsigned)(plat_time_ms() - t); pf_idle_ms += d; pf_idle_n++; unsigned b = ms > 32 ? 33 : ms; pf_yh_n[b]++; pf_yh_ms[b] += d; pf_idle_tid_ms[pf_wake_tid & 15] += d; }
@@ -1043,11 +1044,12 @@ static void vm_snapshot(void) {
 }
 /* the game is over: give back what the VM holds and put every variable of the VM modules back to its start-up value */
 static void vm_reset(void) {
-	mem_shutdown(); res_shutdown(); lcdui_shutdown(); m3g_shutdown();
+	printf("reset: begin\n"); mem_shutdown(); printf("reset: mem\n"); res_shutdown(); printf("reset: res\n"); lcdui_shutdown(); m3g_shutdown(); printf("reset: files\n");
 	if (vm_snap) memcpy(__vmdata_start, vm_snap, (size_t)(__vmdata_end - __vmdata_start));
 	memset(__vmbss_start, 0, (size_t)(__vmbss_end - __vmbss_start));
 	cfg = cfg_pristine; cfg_game = 0; cfg_missing = 0; key_turn = 0; con_gfx = 0; con_view = 0; fp_exit_to_gui = 0;
 	if (refresh_busy) { sys_wait_refresh(); refresh_busy = 0; }
+	printf("reset: done\n");
 }
 int main(int argc, char **argv) {
 	int rc;
@@ -1059,7 +1061,7 @@ int main(int argc, char **argv) {
 #endif
 	vm_snapshot();
 	for (;;) {
-		if (!__builtin_setjmp(vm_jb)) { rc = fpjvm_main(argc, argv); break; }
+		if (!fp_setjmp(vm_jb)) { rc = fpjvm_main(argc, argv); break; }
 		vm_reset();       /* back from a game started by the GUI: reset, then the GUI is loaded again */
 	}
 	if (rc) wait_key_sd();

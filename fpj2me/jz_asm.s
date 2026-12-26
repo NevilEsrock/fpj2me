@@ -175,3 +175,22 @@ jz_off:
 	mcr	p14, 7, r0, c3, c0, 0
 	mcr	p14, 7, r0, c1, c0, 0	@ CV=0
 	bx	lr
+
+@ Plain setjmp/longjmp for the GUI loop (the compiler's own version does not work in Thumb code on this core).
+@ int fp_setjmp(unsigned buf[10]);  void fp_longjmp(unsigned buf[10], int val);
+	.global fp_setjmp
+	.type fp_setjmp, %function
+	.p2align 2
+fp_setjmp:
+	stmia	r0, {r4-r11, sp, lr}
+	mov	r0, #0
+	bx	lr
+
+	.global fp_longjmp
+	.type fp_longjmp, %function
+	.p2align 2
+fp_longjmp:
+	ldmia	r0, {r4-r11, sp, lr}
+	movs	r0, r1
+	moveq	r0, #1
+	bx	lr

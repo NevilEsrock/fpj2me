@@ -91,16 +91,16 @@ static int remap(int k) {
 /* Next key press. Arrow keys repeat while held; OK held for half a second comes back with KEY_LONG. */
 static int (*idle_fn)(void);     /* set while the main screen waits for a key: loads one icon at a time when nothing is pressed */
 static int get_key(void) {
-	static int held, ok_wait, ok_swallow; static uint32_t held_t, next_rep, ok_t;
-	{ uint32_t t = genv_ms() + 300; if (held && (int32_t)(next_rep - t) < 0) next_rep = t; }   /* a slow redraw must not turn into key repeats */
+	static int held, ok_wait, ok_swallow, repeating; static uint32_t held_t, next_rep, ok_t, last_in;
+	if (held && !repeating) next_rep = genv_ms() + 350;    /* the delay before repeating counts from after the redraw */
 	for (;;) {
 		int key, down; uint32_t now = genv_ms();
 		if (genv_event(&key, &down)) {
-			key = remap(key & 0x7fff);
+			key = remap(key & 0x7fff); last_in = now;
 			if (down) {
 				if (key == K_OK) { ok_wait = 1; ok_t = now; held = 0; }
 				else if (key == held) { /* the same key again without a release: not a new press */ }
-				else { held = key; held_t = now; next_rep = now + 380; return key; }
+				else { held = key; held_t = now; repeating = 0; next_rep = now + 380; return key; }
 			} else {
 				if (key == K_OK) { if (ok_wait) { ok_wait = 0; return K_OK; } ok_swallow = 0; }
 				if (key == held) held = 0;
@@ -108,9 +108,9 @@ static int get_key(void) {
 			continue;
 		}
 		if (ok_wait && now - ok_t >= 500) { ok_wait = 0; ok_swallow = 1; return K_OK | KEY_LONG; }
-		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 85; return held; }
+		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 80; repeating = 1; return held; }
 		(void)held_t; (void)ok_swallow;
-		if (idle_fn && !held && !ok_wait && idle_fn()) return 0;
+		if (idle_fn && !held && !ok_wait && now - last_in >= 60 && idle_fn()) return 0;
 		genv_sleep(8);
 	}
 }
@@ -292,7 +292,7 @@ static void icon_window(int first, int count, int size) {       /* which icons m
 	icon_first = first; icon_count = count; icon_size = size;
 	for (int i = 0; i < nct; i++) {
 		content *c = &ct[i];
-		int want = size > 8 && i >= first && i < first + count && c->it.proper;
+		int want = size > 8 && i >= first - count && i < first + 2 * count && c->it.proper;     /* the screen and one screen either side stay loaded */
 		if (c->icon && (!want || c->isz != size)) { free(c->icon); free(c->ialpha); c->icon = NULL; c->ialpha = NULL; c->it.icon = NULL; c->isz = 0; }
 	}
 }
@@ -300,8 +300,9 @@ static void icon_window(int first, int count, int size) {       /* which icons m
 static int load_one_icon(void) {
 	int size = icon_size;
 	if (s_view == 2 || size <= 8) return 0;
-	for (int i = icon_first; i < icon_first + icon_count && i < nct; i++) {
-		content *c = &ct[i];
+	for (int pass = 0; pass < 3; pass++)      /* the visible rows first, then the next screen, then the previous one */
+	for (int i = pass == 0 ? icon_first : pass == 1 ? icon_first + icon_count : icon_first - icon_count; i < (pass == 0 ? icon_first : pass == 1 ? icon_first + icon_count : icon_first - icon_count) + icon_count && i < nct; i++) {
+		content *c; if (i < 0) continue; c = &ct[i];
 		if (!c->it.proper || c->icon || c->isz == -size) continue;
 		{ char p[300], q[300]; uint32_t l; uint8_t *d;
 		  snprintf(p, sizeof p, "%s", data_dir); trim_slash(p); join(q, sizeof q, p, c->folder); join(p, sizeof p, q, "icon.png");
