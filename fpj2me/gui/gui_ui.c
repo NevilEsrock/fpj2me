@@ -43,7 +43,7 @@ static void scrollbar(gd_t *g, const ui_theme *t, int n, int per, int top) {
 	gd_rrect(g, t->w - 4, ty, 3, th, 1, ui_p->scr_fg);
 }
 static void icon_box(gd_t *g, const ui_item *it, int x, int y, int s) {
-	if (it->icon) gd_image(g, x, y, s, s, it->icon, NULL, it->iw, it->ih);
+	if (it->icon) gd_image(g, x, y, s, s, it->icon, it->alpha, it->iw, it->ih);
 	else {      /* no icon file: a tile in a colour taken from the name, with its first letter */
 		char b[2] = { it->name[0] ? it->name[0] : '?', 0 };
 		int f = s >= 40 ? 5 : s >= 28 ? 4 : 3;
@@ -76,6 +76,13 @@ void ui_plain_list(gd_t *g, const ui_theme *t, const ui_item *it, int n, int sel
 		int y = t->hdr_h + 3 + i * rh, on = top + i == sel, fs = rh - 8;
 		gd_rrect(g, x, y, w, rh - 2, 6, on ? UI_ACC : UI_CARD);
 		if (!on) gd_rframe(g, x, y, w, rh - 2, 6, ui_p->line);
+		if (!it[top + i].dir) {      /* a file: page with a folded corner */
+			int px = x + 6, py = y + (rh - 2 - fs) / 2;
+			gd_rrect(g, px, py, fs * 3 / 4 + 2, fs, 2, on ? 0xcfe0ff : 0x8fa0c4);
+			gd_rect(g, px + 3, py + fs / 3, fs * 3 / 4 - 4, 1, on ? UI_ACC : 0xffffff); gd_rect(g, px + 3, py + fs / 2, fs * 3 / 4 - 4, 1, on ? UI_ACC : 0xffffff);
+			gd_text_fit(g, t->f_body, x + fs + 12, y + (rh - 2 - gd_font_h(t->f_body)) / 2, w - fs - 18, it[top + i].name, on ? ui_p->on_sel : ui_p->name);
+			continue;
+		}
 		gd_rrect(g, x + 5, y + (rh - 2 - fs * 3 / 4) / 2 + fs / 8, fs, fs * 3 / 4, 2, on ? 0xcfe0ff : ui_p->folder);          /* folder symbol */
 		gd_rrect(g, x + 5, y + (rh - 2 - fs * 3 / 4) / 2, fs / 2, fs / 4, 2, on ? 0xcfe0ff : ui_p->folder);
 		gd_text_fit(g, t->f_body, x + fs + 12, y + (rh - 2 - gd_font_h(t->f_body)) / 2, w - fs - 18, it[top + i].name, on ? ui_p->on_sel : ui_p->name);

@@ -303,3 +303,34 @@ uint8_t *res_load(const char *name, uint32_t *len) {
     *len = n;
     return buf;
 }
+
+/* Read one file out of a jar without adding it to the classpath (used by the GUI to get MANIFEST.MF and the icon).
+   Returns a malloc'd buffer (len bytes) or NULL. */
+uint8_t *res_jar_read(const char *path, const char *name, uint32_t *len) {
+    Src s; uint8_t *buf = NULL; JEnt *j = NULL;
+    memset(&s, 0, sizeof s);
+    s.path = (char *)path; s.is_jar = 1;
+    if (!open_jar(&s)) return NULL;
+    {
+        uint32_t h = hash_name(name) & s.hmask;
+        while (s.hash[h]) {
+            JEnt *c = &s.ent[s.hash[h] - 1];
+            if (!strcmp(c->name, name)) { j = c; break; }
+            h = (h + 1) & s.hmask;
+        }
+    }
+    if (j && j->usize < 4u * 1024 * 1024 && plat_can_alloc(j->usize + 4096)) {
+        uint8_t hd[30]; int ok = 0;
+        buf = malloc(j->usize + 1);
+        fseek(s.f, j->off, SEEK_SET);
+        if (buf && fread(hd, 1, 30, s.f) == 30 && rd32(hd) == 0x04034b50) {
+            fseek(s.f, j->off + 30 + rd16(hd + 26) + rd16(hd + 28), SEEK_SET);
+            if (j->method == 0) ok = fread(buf, 1, j->usize, s.f) == j->usize;
+            else if (j->method == 8 && plat_can_alloc(sizeof(Inf) + 64)) ok = inflate_file(s.f, j->csize, buf, j->usize) == 0;
+        }
+        if (ok) { buf[j->usize] = 0; *len = j->usize; } else { free(buf); buf = NULL; }
+    }
+    for (int i = 0; i < s.nent; i++) free(s.ent[i].name);
+    free(s.ent); free(s.hash); fclose(s.f);
+    return buf;
+}

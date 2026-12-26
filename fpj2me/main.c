@@ -660,7 +660,7 @@ static void make_dirs(const char *path) {
 #endif
 
 /* The data folder of a game: data_dir + a name made from the jar's file name. folder gets the plain name. */
-static void game_dir_path(const char *jar, char *dir, size_t dn, char *folder) {
+void game_dir_path(const char *jar, char *dir, size_t dn, char *folder) {
 	char base[64], old[16]; const char *b = jar, *p; size_t n;
 	for (p = jar; *p; p++) if (*p == '/' || *p == '\\') b = p + 1;
 	n = strlen(b);
@@ -684,7 +684,7 @@ static void game_dir_path(const char *jar, char *dir, size_t dn, char *folder) {
 }
 
 /* The jar's full path, as stored in APP.TXT: a name without folder gets the folder the platform was started in (--dir). */
-static void full_jar_path(const char *jar, char *out, size_t n) {
+void full_jar_path(const char *jar, char *out, size_t n) {
 #if LIBC_SDIO >= 3
 	if (jar[0] != '/' && jar[0] != '\\') {
 		const char *c = sys_data.cwd; size_t cl = strlen(c);
@@ -740,9 +740,40 @@ static void setup_data_dir(const char *jar) {
 }
 
 extern int jz_probe(const char *path);
+static const char *cfgpath_cur;
+/* ------------------------------------------------------------ GUI front-end (only used with -gui)
+ * The GUI program (gui/gui.c) sees the platform only through these functions. */
+#include "gui/gui_env.h"
+uint16_t *genv_fb(int *w, int *h) { *w = lcd_w; *h = lcd_h; return framebuf; }
+void genv_present(void) {
+	if (refresh_busy) { sys_wait_refresh(); refresh_busy = 0; }
+	sys_start_refresh(); sys_wait_refresh();
+}
+int genv_event(int *key, int *down) {
+	int k, type = sys_event(&k);
+	if (type == EVENT_KEYDOWN || type == EVENT_KEYUP) { *key = key_remap(k & 0x7fff); *down = type == EVENT_KEYDOWN; return 1; }
+	if (type == EVENT_QUIT) plat_exit(0);
+	return 0;
+}
+uint32_t genv_ms(void) { return sys_timer_ms(); }
+void genv_sleep(int ms) { sys_wait_ms(ms); }
+const char *genv_data_dir(void) { return cfg.data_dir; }
+const char *genv_cfg_path(void) { return cfgpath_cur; }
+void genv_folder_of(const char *jar, char *dir, size_t dn, char *folder) { game_dir_path(jar, dir, dn, folder); }
+void genv_full_path(const char *jar, char *out, size_t n) { full_jar_path(jar, out, n); }
+int genv_stats(char l[][48], int max) {
+	int n = 0;
+	if (n < max) snprintf(l[n++], 48, "Heap free: %u of %u KB", (unsigned)(heap_free_bytes() >> 10), (unsigned)(heap_total_bytes() >> 10));
+	if (n < max) snprintf(l[n++], 48, "Free RAM block: %u KB", (unsigned)(largest_block() >> 10));
+	if (n < max) snprintf(l[n++], 48, "LCD: %ux%u", lcd_w, lcd_h);
+	if (n < max) snprintf(l[n++], 48, "Running: %u s", (unsigned)(plat_time_ms() / 1000));
+	return n;
+}
+
+
 static int fpjvm_main(int argc, char **argv) {
 	const char *cfgpath = DEF_CFG, *cp = NULL, *jar = NULL, *midx = "1";
-	int i = 1, selftest = 0, jzprobe = 0, drawtest = 0, benchrun = 0, benchkb = -1; const char *jad_given = NULL;
+	int i = 1, gui = 0, selftest = 0, jzprobe = 0, drawtest = 0, benchrun = 0, benchkb = -1; const char *jad_given = NULL;
 	size_t avail, meta, heap, reserve;
 	char cname[300], cpbuf[300]; Class *mc; Method *mm; Class *sa; ref_t arr; int nargs;
 	const char *ov_k[16], *ov_v[16]; int nov = 0;
@@ -757,6 +788,7 @@ static int fpjvm_main(int argc, char **argv) {
 		}
 		else if (!strcmp(argv[i], "-bench")) { benchrun = 1; if (i + 1 < argc && argv[i + 1][0] >= '0' && argv[i + 1][0] <= '9') benchkb = atoi(argv[++i]); }
 		else if (!strcmp(argv[i], "-gfxtest")) selftest = 1;
+		else if (!strcmp(argv[i], "-gui")) gui = 1;
 		else if (!strcmp(argv[i], "-jzprobe")) jzprobe = 1;
 		else if (!strcmp(argv[i], "-drawtest")) drawtest = 1;
 		else if (i + 1 < argc && nov < 16) {   /* -name value: any config key, for this run only */
@@ -774,6 +806,7 @@ static int fpjvm_main(int argc, char **argv) {
 	if (!gfx_init()) return 1;          /* native size first, so every message is visible */
 	printf("fpjvm starting\n");
 #endif
+	cfgpath_cur = cfgpath;
 	cfg_load(cfgpath);
 	for (int q = 0; q < nov; q++) { cfg_apply(ov_k[q], ov_v[q]); printf("option: %s = %s\n", ov_k[q], ov_v[q]); }
 	if (jar) {   /* a .jad given instead of the jar: use its MIDlet-Jar-URL (file name part), next to the .jad */
@@ -797,6 +830,13 @@ static int fpjvm_main(int argc, char **argv) {
 				} else printf("no MIDlet-Jar-URL in %s\n", jar);
 			} else printf("cannot open %s\n", jar);
 		}
+	}
+	if (gui) {   /* the optional front-end: pick a game, then carry on as if it had been given with -jar */
+		extern const char *gui_run(void);
+		jar = gui_run();
+		if (!jar) return 0;
+		cfg_load(cfgpath);      /* the GUI may have changed fpjvm.cfg */
+		for (int q = 0; q < nov; q++) cfg_apply(ov_k[q], ov_v[q]);
 	}
 	game_cfg_load(jar);
 	apply_direction();
@@ -932,6 +972,7 @@ static void diag_fill(uint16_t c) {
 	for (i = 0; i < n; i++) framebuf[i] = c;
 	sys_start_refresh(); sys_wait_refresh();
 }
+
 int main(int argc, char **argv) {
 	struct sys_display *d = &sys_data.display;
 	uint32_t t0; FILE *f; (void)argc; (void)argv;

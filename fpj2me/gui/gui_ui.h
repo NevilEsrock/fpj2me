@@ -2,7 +2,7 @@
 #ifndef GUI_UI_H
 #define GUI_UI_H
 #include "gdraw.h"
-typedef struct { char name[48]; char sub[56]; char ver[12]; int proper; const uint16_t *icon; int iw, ih; uint32_t tint; } ui_item;
+typedef struct { char name[48]; char sub[56]; char ver[12]; int proper, dir; const uint16_t *icon; const uint8_t *alpha; int iw, ih; uint32_t tint; } ui_item;
 typedef struct {            /* sizes derived from the screen */
 	int w, h, pad, f_body, f_bold, f_small, f_title, hdr_h, bar_h, row_h, icon;
 } ui_theme;
