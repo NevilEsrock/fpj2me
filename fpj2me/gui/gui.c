@@ -108,7 +108,7 @@ static int get_key(void) {
 			continue;
 		}
 		if (ok_wait && now - ok_t >= 500) { ok_wait = 0; ok_swallow = 1; return K_OK | KEY_LONG; }
-		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 80; repeating = 1; return held; }
+		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 20; repeating = 1; return held; }
 		(void)held_t; (void)ok_swallow;
 		if (idle_fn && !held && !ok_wait && now - last_in >= 60 && idle_fn()) return 0;
 		genv_sleep(8);
@@ -137,32 +137,41 @@ static int cmp_ci(const char *a, const char *b) {
 typedef void (*bg_fn)(void);
 static void draw_main(void);
 /* pop-up list; returns the chosen entry, -1 on Back. */
+/* The screen behind a pop-up is drawn once and kept as a picture, so moving in the pop-up only redraws the pop-up. */
+static uint16_t *snap_take(bg_fn bg) {
+	uint16_t *p = NULL;
+	if (bg) { bg(); p = malloc((size_t)W * H * 2); if (p) memcpy(p, g.px, (size_t)W * H * 2); }
+	return p;
+}
+static void snap_show(uint16_t *p, bg_fn bg) { if (p) memcpy(g.px, p, (size_t)W * H * 2); else if (bg) bg(); else ui_clear(&g); }
 static int choose(bg_fn bg, const char *title, const char *const *ent, const int *en, int n, int sel0) {
-	int s = sel0;
+	int s = sel0, res = -2; uint16_t *sn = snap_take(bg);
 	for (;;) {
 		int k;
-		if (bg) bg(); else ui_clear(&g);
+		snap_show(sn, bg);
 		ui_popup(&g, &th, title, ent, en, n, s); ui_softbar(&g, &th, "Select", NULL, "Back"); present();
 		k = get_key();
 		if (k == K_UP) s = (s + n - 1) % n;
 		else if (k == K_DOWN) s = (s + 1) % n;
-		else if (k == K_OK || k == K_LSOFT || k == (K_OK | KEY_LONG)) { if (!en || en[s]) return s; }
-		else if (k == K_RSOFT) return -1;
+		else if (k == K_OK || k == K_LSOFT || k == (K_OK | KEY_LONG)) { if (!en || en[s]) { res = s; break; } }
+		else if (k == K_RSOFT) { res = -1; break; }
 	}
+	free(sn); return res;
 }
 /* message with buttons; returns the pressed button or -1 on Back */
 static int dialog(bg_fn bg, const char *title, const char *msg, const char *const *btn, int nb, int sel0) {
-	int s = sel0;
+	int s = sel0, res = -2; uint16_t *sn = snap_take(bg);
 	for (;;) {
 		int k;
-		if (bg) bg(); else ui_clear(&g);
+		snap_show(sn, bg);
 		ui_dialog(&g, &th, title, msg, btn, nb, s); ui_softbar(&g, &th, "Select", NULL, "Back"); present();
 		k = get_key();
 		if (k == K_UP || k == K_LEFT) s = (s + nb - 1) % nb;
 		else if (k == K_DOWN || k == K_RIGHT) s = (s + 1) % nb;
-		else if (k == K_OK || k == K_LSOFT) return s;
-		else if (k == K_RSOFT) return -1;
+		else if (k == K_OK || k == K_LSOFT) { res = s; break; }
+		else if (k == K_RSOFT) { res = -1; break; }
 	}
+	free(sn); return res;
 }
 static void message(bg_fn bg, const char *title, const char *msg) { static const char *const b[] = { "OK" }; dialog(bg, title, msg, b, 1, 0); }
 static int confirm(bg_fn bg, const char *title, const char *msg, const char *yes) { const char *b[2]; b[0] = yes; b[1] = "Cancel"; return dialog(bg, title, msg, b, 2, 1) == 0; }

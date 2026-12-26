@@ -449,8 +449,9 @@ static void con_toggle(void) {
 		con_mem = malloc(lcd_w * lcd_h * 2 + 31);
 		if (!con_mem) return;
 		con_buf = (uint16_t*)(((intptr_t)con_mem + 31) & ~31);
-		con_view = 1; con_draw();
-		sys_framebuffer(con_buf);
+		con_view = 1;
+		sys_framebuffer(con_buf);      /* show the console buffer first: con_draw refreshes the screen */
+		con_draw();
 	} else {
 		con_view = 0;
 		sys_framebuffer(framebuf);
@@ -579,6 +580,7 @@ static void pause_menu(void) {
 			if (sel == 2) {        /* the boot console, full screen */
 				con_toggle();
 				if (con_view) { pm_wait_key(); con_toggle(); }
+				else { pm_box(bx, by, bw, bh, "Console log"); pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent, "Not enough memory", 0xffff); pm_show(); pm_wait_key(); }
 			}
 			if (sel == 1) {   /* Suspend: the GUI (kept in RAM) over the frozen game; Resume brings the picture back */
 				extern const char *gui_suspended(const char *jar);
