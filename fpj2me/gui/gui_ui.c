@@ -103,6 +103,9 @@ void ui_grid(gd_t *g, const ui_theme *t, const ui_item *it, int n, int sel, int 
 	gd_unclip(g);
 	{ int per = cols * rows, trows = (n + cols - 1) / cols; if (trows > rows) scrollbar(g, t, trows, rows, top / cols); (void)per; }
 }
+/* pop-ups can be drawn in two passes: 1 = the box (dim, shadow, frame, title, text), 2 = only the entries or buttons; 0 = everything */
+static int pop_pass;
+void ui_pass(int p) { pop_pass = p; }
 static void dim_screen(gd_t *g) { gd_rect_a(g, 0, 0, g->w, g->h, 0x000000, ui_p->dim_a); }
 void ui_popup(gd_t *g, const ui_theme *t, const char *title, const char *const *ent, const int *en, int n, int sel) {
 	int small = t->w < 200, rh = gd_font_h(t->f_body) + (small ? 6 : 9), th = gd_font_h(t->f_bold) + (small ? 6 : 10), mw = gd_text_w(t->f_bold, title), i, w, h, x, y, vis, top = 0;
@@ -112,6 +115,7 @@ void ui_popup(gd_t *g, const ui_theme *t, const char *title, const char *const *
 	if (n > vis) { top = sel - vis / 2; if (top < 0) top = 0; if (top > n - vis) top = n - vis; }
 	h = th + vis * rh + 8;
 	x = (t->w - w) / 2; y = (t->h - h) / 2;
+	if (pop_pass != 2) {
 	dim_screen(g);
 	gd_shadow(g, x, y, w, h, 9, 5);
 	gd_rrect(g, x, y, w, h, 9, ui_p->pop_bg);
@@ -120,6 +124,10 @@ void ui_popup(gd_t *g, const ui_theme *t, const char *title, const char *const *
 	gd_vgrad(g, x, y, w, th, ui_p->pop_t0, ui_p->pop_t1);
 	gd_rect(g, x, y + th - 1, w, 1, ui_p->pop_frame);
 	gd_text_c(g, t->f_bold, x + w / 2, y + 5, w - 12, title, 0xffffff);
+	gd_unclip(g);
+	}
+	if (pop_pass == 1) return;
+	gd_clip(g, x, y, w, h);
 	for (i = 0; i < vis; i++) {
 		int k = top + i, ry = y + th + 4 + i * rh, on = k == sel, ok = !en || en[k];
 		if (on) gd_rrect(g, x + 4, ry, w - 8, rh - 1, 6, ok ? UI_ACC : ui_p->pop_off_sel);
@@ -156,6 +164,7 @@ void ui_dialog(gd_t *g, const ui_theme *t, const char *title, const char *msg, c
 	int mh = ml * (gd_font_h(t->f_body) + 2), vert = nb > 2 || (t->w < 200 && nb > 1 && t->w < 140), h, x, y, i;
 	h = th + mh + 12 + (vert ? nb * (bh + 3) : bh + 3) + 6;
 	x = (t->w - w) / 2; y = (t->h - h) / 2; if (y < 2) y = 2;
+	if (pop_pass != 2) {
 	dim_screen(g);
 	gd_shadow(g, x, y, w, h, 9, 5);
 	gd_rrect(g, x, y, w, h, 9, ui_p->pop_bg); gd_rframe(g, x, y, w, h, 9, ui_p->pop_frame);
@@ -163,6 +172,10 @@ void ui_dialog(gd_t *g, const ui_theme *t, const char *title, const char *msg, c
 	gd_vgrad(g, x, y, w, th, ui_p->pop_t0, ui_p->pop_t1); gd_rect(g, x, y + th - 1, w, 1, ui_p->pop_frame);
 	gd_text_c(g, t->f_bold, x + w / 2, y + 5, w - 12, title, 0xffffff);
 	wrap_lines(g, t->f_body, x + 10, y + th + 6, w - 20, msg, ui_p->pop_txt, 1);
+	gd_unclip(g);
+	}
+	if (pop_pass == 1) return;
+	gd_clip(g, x, y, w, h);
 	for (i = 0; i < nb; i++) {
 		int bw = vert ? w - 20 : (w - 20 - (nb - 1) * 6) / nb, bx = vert ? x + 10 : x + 10 + i * (bw + 6), by = vert ? y + th + mh + 12 + i * (bh + 3) : y + th + mh + 12;
 		gd_rrect(g, bx, by, bw, bh, 6, i == sel ? UI_ACC : ui_p->btn);

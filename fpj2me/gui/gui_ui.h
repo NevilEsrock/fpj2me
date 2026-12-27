@@ -29,6 +29,7 @@ void ui_list(gd_t *g, const ui_theme *t, const ui_item *it, int n, int sel, int 
 void ui_grid(gd_t *g, const ui_theme *t, const ui_item *it, int n, int sel, int top, int cols, int rows);
 void ui_plain_list(gd_t *g, const ui_theme *t, const ui_item *it, int n, int sel, int top);     /* folder view */
 /* pop-up menu over the dimmed screen */
+void ui_pass(int p);   /* pop-ups in two passes: 1 = box only, 2 = entries/buttons only, 0 = both */
 void ui_popup(gd_t *g, const ui_theme *t, const char *title, const char *const *ent, const int *enabled, int n, int sel);
 void ui_dialog(gd_t *g, const ui_theme *t, const char *title, const char *msg, const char *const *btn, int nb, int sel);
 /* settings / config rows: label, value, kind 0 = text value, 1 = switch (value "1"/"0"), 2 = action arrow */

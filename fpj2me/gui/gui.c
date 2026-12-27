@@ -145,11 +145,15 @@ static uint16_t *snap_take(bg_fn bg) {
 }
 static void snap_show(uint16_t *p, bg_fn bg) { if (p) memcpy(g.px, p, (size_t)W * H * 2); else if (bg) bg(); else ui_clear(&g); }
 static int choose(bg_fn bg, const char *title, const char *const *ent, const int *en, int n, int sel0) {
-	int s = sel0, res = -2; uint16_t *sn = snap_take(bg);
+	int s = sel0, res = -2, ps = 0; uint16_t *sn = snap_take(bg);
+	if (sn) {      /* the box itself (dimming, shadow, frame, title) is drawn once too; each key only redraws the entries */
+		ui_pass(1); ui_popup(&g, &th, title, ent, en, n, s); ui_pass(0); ui_softbar(&g, &th, "Select", NULL, "Back");
+		memcpy(sn, g.px, (size_t)W * H * 2); ps = 2;
+	}
 	for (;;) {
 		int k;
 		snap_show(sn, bg);
-		ui_popup(&g, &th, title, ent, en, n, s); ui_softbar(&g, &th, "Select", NULL, "Back"); present();
+		ui_pass(ps); ui_popup(&g, &th, title, ent, en, n, s); ui_pass(0); if (!sn) ui_softbar(&g, &th, "Select", NULL, "Back"); present();
 		k = get_key();
 		if (k == K_UP) s = (s + n - 1) % n;
 		else if (k == K_DOWN) s = (s + 1) % n;
@@ -160,11 +164,15 @@ static int choose(bg_fn bg, const char *title, const char *const *ent, const int
 }
 /* message with buttons; returns the pressed button or -1 on Back */
 static int dialog(bg_fn bg, const char *title, const char *msg, const char *const *btn, int nb, int sel0) {
-	int s = sel0, res = -2; uint16_t *sn = snap_take(bg);
+	int s = sel0, res = -2, ps = 0; uint16_t *sn = snap_take(bg);
+	if (sn) {
+		ui_pass(1); ui_dialog(&g, &th, title, msg, btn, nb, s); ui_pass(0); ui_softbar(&g, &th, "Select", NULL, "Back");
+		memcpy(sn, g.px, (size_t)W * H * 2); ps = 2;
+	}
 	for (;;) {
 		int k;
 		snap_show(sn, bg);
-		ui_dialog(&g, &th, title, msg, btn, nb, s); ui_softbar(&g, &th, "Select", NULL, "Back"); present();
+		ui_pass(ps); ui_dialog(&g, &th, title, msg, btn, nb, s); ui_pass(0); if (!sn) ui_softbar(&g, &th, "Select", NULL, "Back"); present();
 		k = get_key();
 		if (k == K_UP || k == K_LEFT) s = (s + nb - 1) % nb;
 		else if (k == K_DOWN || k == K_RIGHT) s = (s + 1) % nb;
@@ -401,8 +409,10 @@ static int before_first_run(const char *jar, char *folder_out, size_t fn) {
 /* ------------------------------------------------------------------ browsing for a jar */
 static int cmp_ent(const void *a, const void *b) { const fs_ent *x = a, *y = b; if (x->dir != y->dir) return y->dir - x->dir; return cmp_ci(x->name, y->name); }
 static void bg_blank(void) { ui_clear(&g); }
+static char last_pick[72];     /* the jar chosen last: pre-selected when the browser opens again (e.g. after Back in the next dialog) */
 static int browse(char *out, int n, const char *title) {
-	char dir[200]; int s = 0, tp = 0;
+	char dir[200], want[72]; int s = 0, tp = 0;
+	snprintf(want, sizeof want, "%s", last_pick);
 	snprintf(dir, sizeof dir, "%s", last_dir); if (!fs_isdir(dir)) strcpy(dir, "/");
 	for (;;) {
 		fs_ent *ent = NULL; int ne = 0, i, cnt = 0, per, k; ui_item *it;
@@ -417,23 +427,31 @@ static int browse(char *out, int n, const char *title) {
 		}
 		per = (H - th.hdr_h - th.bar_h) / (gd_font_h(th.f_body) + 10); if (per < 1) per = 1;
 		s = 0; tp = 0;
+		for (i = 0; i < cnt; i++) if (want[0] && !strcmp(it[i].name, want)) { s = i; tp = s >= per ? s - per / 2 : 0; break; }
+		want[0] = 0;
 		for (;;) {
 			ui_clear(&g); ui_header(&g, &th, title, strlen(dir) > 14 ? base_name(dir) : dir);
 			ui_plain_list(&g, &th, it, cnt, s, tp);
-			ui_softbar(&g, &th, "Select", NULL, "Cancel"); present();
+			ui_softbar(&g, &th, "Select", NULL, strcmp(dir, "/") ? "Back" : "Cancel"); present();
 			k = get_key();
 			if (k == K_UP && s > 0) s--; else if (k == K_DOWN && s < cnt - 1) s++;
 			else if (k == K_LEFT) s = s > per ? s - per : 0; else if (k == K_RIGHT) s = s + per < cnt ? s + per : cnt - 1;
-			else if (k == K_RSOFT) { free(it); free(ent); return 0; }
+			else if (k == K_RSOFT) {
+				char *sl;
+				if (!strcmp(dir, "/")) { free(it); free(ent); return 0; }
+				sl = strrchr(dir, '/'); snprintf(want, sizeof want, "%s", sl + 1);     /* up one folder, on the folder just left */
+				if (sl == dir) dir[1] = 0; else *sl = 0;
+				break;
+			}
 			else if (k == K_OK || k == K_LSOFT) {
 				if (!cnt) continue;
 				if (it[s].dir) {
-					if (!strcmp(it[s].name, "..")) { char *sl = strrchr(dir, '/'); if (sl == dir) dir[1] = 0; else *sl = 0; }
+					if (!strcmp(it[s].name, "..")) { char *sl = strrchr(dir, '/'); snprintf(want, sizeof want, "%s", sl + 1); if (sl == dir) dir[1] = 0; else *sl = 0; }
 					else { char t[220]; join(t, sizeof t, dir, it[s].name); snprintf(dir, sizeof dir, "%s", t); }
 					break;
 				}
 				{ char t[260]; join(t, sizeof t, dir, it[s].name); snprintf(out, n, "%s", t); }
-				snprintf(last_dir, sizeof last_dir, "%s", dir); gcfg_set(genv_cfg_path(), "gui_last_dir", dir);
+				snprintf(last_pick, sizeof last_pick, "%s", it[s].name); snprintf(last_dir, sizeof last_dir, "%s", dir); gcfg_set(genv_cfg_path(), "gui_last_dir", dir);
 				free(it); free(ent); return 1;
 			}
 			if (s < tp) tp = s; if (s >= tp + per) tp = s - per + 1;
@@ -445,9 +463,11 @@ static int browse(char *out, int n, const char *title) {
 /* ------------------------------------------------------------------ settings screens */
 static void eff_value(const gopt *o, char *v, int n) { if (!s_get(o->key, v, n)) snprintf(v, n, "%s", o->def); }
 static int opts_screen(const char *title, int gui_part) {
-	int s = 0, tp = 0;
+	int s = 0, tp = 0, n = 0, dirty = 1;
+	ui_row rows[24]; char vals[24][64]; const gopt *os[24];      /* built once (reading the config file for each entry is slow), again after a change */
 	for (;;) {
-		ui_row rows[24]; char vals[24][64]; const gopt *os[24]; int n = 0, per, k;
+		int per, k;
+		if (dirty) { n = 0; dirty = 0;
 		if (gui_part) {
 			const char *vn[] = { "List view", "Grid view", "Folder view" };
 			rows[n].label = "View type"; snprintf(vals[n], 64, "%s", vn[s_view]); rows[n].value = vals[n]; rows[n].kind = 0; os[n] = NULL; n++;
@@ -461,6 +481,7 @@ static int opts_screen(const char *title, int gui_part) {
 		} else for (const gopt *o = jvm_opts; o->key && n < 24; o++) {
 			eff_value(o, vals[n], 64); rows[n].label = o->label; rows[n].value = vals[n]; rows[n].kind = o->type == T_BOOL; os[n] = o; n++;
 		}
+		}
 		per = (H - th.hdr_h - th.bar_h) / (gd_font_h(th.f_body) + gd_font_h(th.f_small) + 10); if (per < 1) per = 1;
 		if (s >= n) s = n - 1; if (s < tp) tp = s; if (s >= tp + per) tp = s - per + 1;
 		ui_clear(&g); ui_header(&g, &th, title, NULL); ui_rows(&g, &th, rows, n, s, tp); ui_softbar(&g, &th, "Change", NULL, "Back"); present();
@@ -470,13 +491,14 @@ static int opts_screen(const char *title, int gui_part) {
 		else if (k == K_OK || k == K_LSOFT) {
 			if (gui_part && s == 0) {
 				const char *e[] = { "List view", "Grid view", "Folder view" }; int c = choose(NULL, "View type", e, NULL, 3, s_view);
-				if (c >= 0) { s_view = c; gcfg_set(genv_cfg_path(), "gui_view", c == 1 ? "grid" : c == 2 ? "folder" : "list"); top = 0; }
+				if (c >= 0) { s_view = c; gcfg_set(genv_cfg_path(), "gui_view", c == 1 ? "grid" : c == 2 ? "folder" : "list"); top = 0; dirty = 1; }
 			} else {
 				char v[96]; snprintf(v, sizeof v, "%s", vals[s]);
 				if (!strcmp(vals[s], "auto") && os[s] && !strcmp(os[s]->key, "gui_row_h")) strcpy(v, "0");
 				if (edit_opt(os[s], v, sizeof v, NULL)) {
 					gcfg_set(genv_cfg_path(), os[s]->key, v);
 					load_settings(); if (gui_part && !strcmp(os[s]->key, "gui_sort")) { scan(); }
+					dirty = 1;
 				}
 			}
 		}
@@ -603,33 +625,39 @@ static int run_content(content *c) {
 }
 static int content_menu(void) {
 	static const char *const m[] = { "Run", "Delete", "MIDlet config", "Properties", "Refresh MIDlet data" };
-	int en[5], c;
+	int en[5], c, last = 0;
 	content *t;
 	if (!nct) return 0;
-	t = &ct[sel];
-	en[0] = en[1] = en[3] = en[4] = 1; en[2] = 1;      /* also for partial contents: the data folder exists, so APP.CFG can be written there */
-	if (s_view == 2) { en[0] = en[2] = en[3] = 0; en[4] = 0; }
-	c = choose(redraw_bg, t->it.name, m, en, 5, 0);
-	if (c == 0) return run_content(t);
-	if (c == 1) {
-		if (confirm(redraw_bg, "Delete content?", "The whole data folder is deleted, saved games too.", "Delete")) {
-			char d[300]; content_dir(t, d, sizeof d);
-			if (rm_tree(d)) message(redraw_bg, "Delete", "Some files could not be removed.");
-			fs_sync(); scan();
-		}
-	} else if (c == 2) midlet_config(t);
-	else if (c == 3) properties(t);
-	else if (c == 4) refresh_data(t);
-	return 0;
+	for (;;) {
+		t = &ct[sel];
+		en[0] = en[1] = en[3] = en[4] = 1; en[2] = 1;      /* config also for partial contents: the data folder exists, so APP.CFG can be written there */
+		if (s_view == 2) { en[0] = en[2] = en[3] = 0; en[4] = 0; }
+		c = choose(redraw_bg, t->it.name, m, en, 5, last);
+		if (c < 0) return 0;
+		last = c;
+		if (c == 0) return run_content(t);
+		if (c == 1) {
+			if (confirm(redraw_bg, "Delete content?", "The whole data folder is deleted, saved games too.", "Delete")) {
+				char d[300]; content_dir(t, d, sizeof d);
+				if (rm_tree(d)) message(redraw_bg, "Delete", "Some files could not be removed.");
+				fs_sync(); scan(); return 0;
+			}
+		} else if (c == 2) midlet_config(t);       /* back from these goes back to this menu */
+		else if (c == 3) properties(t);
+		else if (c == 4) refresh_data(t);
+	}
 }
 
 /* ------------------------------------------------------------------ main menu */
 static int new_midlet(void) {
 	char jar[220], folder[72]; static const char *const b[] = { "Run", "Configure and Run", "Back" }; int c, i;
-	if (!browse(jar, sizeof jar, "New MIDlet")) return 0;
-	c = dialog(redraw_bg, "New MIDlet", base_name(jar), b, 3, 0);
-	if (c < 0 || c == 2) return 0;
-	if (susp_name[0] && !confirm(redraw_bg, "Start another game?", "The paused game is closed.", "Start")) return 0;
+	for (;;) {
+		if (!browse(jar, sizeof jar, "New MIDlet")) return 0;
+		c = dialog(redraw_bg, "New MIDlet", base_name(jar), b, 3, 0);
+		if (c < 0 || c == 2) continue;          /* Back: the file browser again, on the same file */
+		if (susp_name[0] && !confirm(redraw_bg, "Start another game?", "The paused game is closed.", "Start")) continue;
+		break;
+	}
 	if (!before_first_run(jar, folder, sizeof folder)) { message(redraw_bg, "Failed", "Could not make the data folder."); return 0; }
 	scan();
 	for (i = 0; i < nct; i++) if (!strcmp(ct[i].folder, folder)) { sel = i; break; }
@@ -637,19 +665,27 @@ static int new_midlet(void) {
 	{ char full[220]; genv_full_path(jar, full, sizeof full); set_str(jar_out, sizeof jar_out, full); }
 	return 1;
 }
-static int main_menu(void) {
+static int main_menu(void) {      /* 1 = a game was chosen to run; Back always goes one step back, not all the way to the contents */
 	static const char *const m[] = { "New MIDlet", "Refresh Contents", "Configurations", "View type", "System Stats" };
-	int c = choose(redraw_bg, "Menu", m, NULL, 5, 0);
-	if (c == 0) return new_midlet();
-	if (c == 1) scan();
-	else if (c == 2) {
-		static const char *const q[] = { "JVM", "GUI" }; int d = choose(redraw_bg, "Configurations", q, NULL, 2, 0);
-		if (d >= 0) { opts_screen(d ? "GUI settings" : "JVM settings", d); load_settings(); scan(); }
-	} else if (c == 3) {
-		const char *e[] = { "List view", "Grid view", "Folder view" }; int d = choose(redraw_bg, "View type", e, NULL, 3, s_view);
-		if (d >= 0) { s_view = d; gcfg_set(genv_cfg_path(), "gui_view", d == 1 ? "grid" : d == 2 ? "folder" : "list"); top = 0; }
-	} else if (c == 4) stats_page();
-	return 0;
+	int last = 0;
+	for (;;) {
+		int c = choose(redraw_bg, "Menu", m, NULL, 5, last);
+		if (c < 0) return 0;
+		last = c;
+		if (c == 0) { if (new_midlet()) return 1; }
+		else if (c == 1) { scan(); return 0; }
+		else if (c == 2) {
+			static const char *const q[] = { "JVM", "GUI" }; int d, dl = 0;
+			for (;;) {
+				d = choose(redraw_bg, "Configurations", q, NULL, 2, dl);
+				if (d < 0) break;
+				dl = d; opts_screen(d ? "GUI settings" : "JVM settings", d); load_settings(); scan();
+			}
+		} else if (c == 3) {
+			const char *e[] = { "List view", "Grid view", "Folder view" }; int d = choose(redraw_bg, "View type", e, NULL, 3, s_view);
+			if (d >= 0) { s_view = d; gcfg_set(genv_cfg_path(), "gui_view", d == 1 ? "grid" : d == 2 ? "folder" : "list"); top = 0; return 0; }
+		} else if (c == 4) stats_page();
+	}
 }
 
 /* ------------------------------------------------------------------ entry */

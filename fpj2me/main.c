@@ -17,7 +17,7 @@ static const char *fp_next_jar;   /* a game picked in the GUI while another one 
 static char fp_cur_jar[220];     /* jar of the running game (only set when started by the GUI) */
 static int fp_terminate;    /* set by Terminate / power key: really leave the program */
 static unsigned vm_jb[10];   /* setjmp buffer of main() (fp_setjmp in jz_asm.s) */
-extern int fp_setjmp(unsigned *buf); extern void fp_longjmp(unsigned *buf, int val);
+extern int fp_setjmp(unsigned *buf) __attribute__((returns_twice)); extern void fp_longjmp(unsigned *buf, int val);
 uint64_t plat_time_ms(void) {
 	static uint32_t last; static uint32_t hi;
 	uint32_t t = sys_timer_ms();
@@ -49,7 +49,7 @@ void plat_write(int fd, const char *buf, int n) {
 #endif
 }
 static void wait_key_sd(void);
-void plat_exit(int code) { if (code) { con_gfx = 0; con_draw(); } jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); if (fp_loop && !fp_terminate) { printf("back to the GUI\n"); fp_longjmp(vm_jb, 1); } exit(code); }
+void plat_exit(int code) { if (code) { con_gfx = 0; con_draw(); } jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); if (fp_loop && !fp_terminate) { con_gfx = 0; printf("T1 game left, jumping back\n"); fflush(stdout); fp_longjmp(vm_jb, 1); } exit(code); }
 extern unsigned pf_idle_ms, pf_idle_n; unsigned pf_yh_n[34], pf_yh_ms[34], pf_idle_tid_ms[16]; extern unsigned pf_wake_tid;
 uint64_t plat_time_ms(void);
 void plat_yield_ms(uint32_t ms) { uint64_t t = plat_time_ms(); sys_wait_ms(ms); unsigned d = (unsigned)(plat_time_ms() - t); pf_idle_ms += d; pf_idle_n++; unsigned b = ms > 32 ? 33 : ms; pf_yh_n[b]++; pf_yh_ms[b] += d; pf_idle_tid_ms[pf_wake_tid & 15] += d; }
@@ -860,7 +860,7 @@ static int fpjvm_main(int argc, char **argv) {
 		if (!framebuf && !gfx_init()) return 1;
 		fp_loop = 1;
 		if (fp_next_jar) { jar = fp_next_jar; fp_next_jar = NULL; }   /* chosen over a suspended game: the GUI is still in RAM */
-		else jar = gui_run();
+		else { printf("T6 gui_run\n"); fflush(stdout); jar = gui_run(); }
 		if (!jar) return 0;
 		fp_gui_mode = 1; fp_gui_retained = gui_keeps(); set_str(fp_cur_jar, sizeof fp_cur_jar, jar);
 		cfg_load(cfgpath);      /* the GUI may have changed fpjvm.cfg */
@@ -1064,6 +1064,7 @@ int main(int argc, char **argv) {
 	vm_snapshot();
 	for (;;) {
 		if (!fp_setjmp(vm_jb)) { rc = fpjvm_main(argc, argv); break; }
+		printf("T2 back in main\n"); fflush(stdout);
 		vm_reset();       /* back from a game started by the GUI: reset, then the GUI is loaded again */
 	}
 	if (rc) wait_key_sd();
