@@ -447,6 +447,7 @@ static void console_put(const char *buf, int n) {
 static void con_toggle(void) {
 	if (!con_view) {
 		if (!framebuf) return;
+		if (!plat_can_alloc((size_t)lcd_w * lcd_h * 2 + 31 + 16384)) return;     /* the phone's malloc aborts instead of failing */
 		con_mem = malloc(lcd_w * lcd_h * 2 + 31);
 		if (!con_mem) return;
 		con_buf = (uint16_t*)(((intptr_t)con_mem + 31) & ~31);
@@ -590,7 +591,15 @@ static void pause_menu(void) {
 				extern const char *gui_suspended(const char *jar);
 				size_t fn = (size_t)lcd_w * lcd_h * 2; uint16_t *fsave = plat_can_alloc(fn + 8192) ? malloc(fn) : NULL;
 				const char *nj; int kt = key_turn;
-				if (!fsave) continue;
+				if (!fsave || !plat_can_alloc(40960 + 8192 + 98304)) {
+					free(fsave);
+					pm_box(bx, by, bw, bh, "Suspend");
+					{ char nb[48]; pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent, "Not enough memory", 0xffff);
+					  snprintf(nb, sizeof nb, "free %u KB, needs %u KB", (unsigned)(largest_block() >> 10), (unsigned)((fn + 40960 + 8192 + 98304 + 4096) >> 10));
+					  pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + lh, nb, 0xffff);
+					  pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + 2 * lh, "(reserve_kb in cfg)", 0xffff); }
+					pm_show(); pm_wait_key(); continue;
+				}
 				for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
 				memcpy(fsave, framebuf, fn);
 				key_turn = 0;

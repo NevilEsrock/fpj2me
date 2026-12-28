@@ -190,6 +190,13 @@ static int dialog(bg_fn bg, const char *title, const char *msg, const char *cons
 	free(sn); return res;
 }
 static void message(bg_fn bg, const char *title, const char *msg) { static const char *const b[] = { "OK" }; dialog(bg, title, msg, b, 1, 0); }
+static char susp_name[64];      /* set while a game is suspended: the GUI is shown on top of it */
+/* While a game is paused the GUI lives in what the game left free; file work needs some room (libc aborts the whole program when it runs out). */
+static int low_ram(void) {
+	if (!susp_name[0] || genv_can_alloc(98304)) return 0;
+	message(NULL, "Not enough RAM", "The paused game leaves too little memory for this. Resume and exit the game first, or raise reserve_kb in fpjvm.cfg.");
+	return 1;
+}
 static int confirm(bg_fn bg, const char *title, const char *msg, const char *yes) { const char *b[2]; b[0] = yes; b[1] = "Cancel"; return dialog(bg, title, msg, b, 2, 1) == 0; }
 
 /* Text entry with the phone keypad, like the file manager: 2-9 multi-tap letters, 1 punctuation, 0 space then 0,
@@ -312,6 +319,7 @@ static int cmp_ct(const void *a, const void *b) {
 }
 static const uint32_t tints[] = { 0x2f7de1, 0xe0662f, 0x2fa86a, 0xc0392b, 0x16a085, 0xf39c12, 0x8e44ad, 0x2c82c9 };
 static void scan(void) {
+	if (susp_name[0] && nct && !genv_can_alloc(98304)) return;      /* paused game: keep the list we have */
 	fs_ent *ent = NULL; int n = 0, i; char dd[130];
 	free_icons(); free(ct); ct = NULL; nct = 0;
 	snprintf(dd, sizeof dd, "%s", data_dir); trim_slash(dd);
@@ -396,7 +404,6 @@ static void sync_items(void) {
 	if (items_n != nct) { free(items_view); items_view = malloc((nct ? nct : 1) * sizeof(ui_item)); items_n = nct; }
 	for (int i = 0; i < nct; i++) items_view[i] = ct[i].it;
 }
-static char susp_name[64];      /* set while a game is suspended: the GUI is shown on top of it */
 static void draw_main(void) {
 	char cnt[24]; int per, ic;
 	fix_top(); view_geometry(&per, &ic);
@@ -675,6 +682,7 @@ static int content_menu(void) {
 		if (c < 0) return 0;
 		last = c;
 		if (c == 0) return run_content(t);
+		if (c >= 1 && low_ram()) continue;
 		if (c == 1) {
 			if (confirm(redraw_bg, "Delete content?", "The whole data folder is deleted, saved games too.", "Delete")) {
 				char d[300]; content_dir(t, d, sizeof d);
@@ -712,6 +720,7 @@ static int main_menu(void) {      /* 1 = a game was chosen to run; Back always g
 		int c = choose(redraw_bg, "Menu", m, NULL, 5, last);
 		if (c < 0) return 0;
 		last = c;
+		if ((c == 0 || c == 2) && low_ram()) continue;
 		if (c == 0) { if (new_midlet()) return 1; }
 		else if (c == 1) { scan(); return 0; }
 		else if (c == 2) {
