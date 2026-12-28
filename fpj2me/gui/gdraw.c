@@ -78,7 +78,7 @@ void gd_shadow(gd_t *g, int x, int y, int w, int h, int r, int spread) {
 	for (int s = spread; s >= 1; s--) rr(g, x - s + 1, y + 2, w + 2 * s - 2, h + s, r + s, 0x000000, 70 / spread);
 }
 /* ---- text: the file manager's fonts, so both programs look alike. 0 = 6x13 and 2 = 10x21, 3 = 12x24 (DejaVu Sans Mono, hinted 1-bit),
-   1 = the platform's 8x16. Glyphs 32..127; anything else is drawn as '?'. */
+   1 = the platform's 8x16. Glyphs 32..255 (Latin-1); anything else is drawn as '?'. */
 static const uint8_t font8x16[][16] = {
 #include "../../fpfm/font8x16.h"
 };
@@ -101,7 +101,7 @@ int gd_text(gd_t *g, int font, int x, int y, const char *s, uint32_t col) {
 	int x0 = x, cw = fnt[font & 3].w, ch_h = fnt[font & 3].h; const uint16_t *d = fnt[font & 3].d;
 	while (*s) {
 		unsigned ch = nextch(&s);
-		if (ch < 32 || ch > 127) ch = '?';
+		if (ch < 32 || ch > 255) ch = '?';
 		ch -= 32;
 		if (x + cw > g->cx0 && x < g->cx1)
 			for (int r = 0; r < ch_h; r++) {

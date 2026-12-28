@@ -127,7 +127,7 @@ static void clear_screen(void) { memset(fb, 0, (size_t)SW * SH * 2); }
 static void text(int x, int y, const char *s, uint16_t fg, uint16_t bg) {
 	for (; *s && x + 8 <= SW; s++, x += 8) {
 		int c = (unsigned char)*s - 0x20, r, b;
-		if (c < 0 || c >= 96) c = '?' - 0x20;
+		if (c < 0 || c >= 224) c = '?' - 0x20;
 		for (r = 0; r < 16 && y + r < SH; r++) {
 			uint8_t bits = font8x16[c][r];
 			for (b = 0; b < 8; b++) fb[(y + r) * SW + x + b] = (bits >> (7 - b)) & 1 ? fg : bg;

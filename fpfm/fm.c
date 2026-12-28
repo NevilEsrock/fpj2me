@@ -34,11 +34,11 @@ static const uint8_t font8x16[][16] = {
 #include "font8x16.h"
 };
 #define F_NGLYPH ((int)(sizeof(font8x16) / 16))
-static uint8_t font_a8[96][128];
+static uint8_t font_a8[224][128];   /* 0x20..0xff */
 static void tfont_build(int step);
 static void font_prep(void) {
 	int g, y, x;
-	for (g = 0; g < F_NGLYPH && g < 96; g++)
+	for (g = 0; g < F_NGLYPH && g < 224; g++)
 		for (y = 0; y < 16; y++)
 			for (x = 0; x < 8; x++) font_a8[g][y * 8 + x] = (font8x16[g][y] >> (7 - x)) & 1 ? 255 : 0;
 }
@@ -86,11 +86,11 @@ static void tfont_build(int step) {
 	else if (step == 3) { w = FM_L_W; h = FM_L_H; src = fm_l; }
 	if (!src) nb = (uint8_t *)font_a8;
 	else {
-		nb = malloc((size_t)96 * w * h);
+		nb = malloc((size_t)224 * w * h);
 		if (!nb) { step = 1; w = 8; h = 16; nb = (uint8_t *)font_a8; }
 		else {
 			own = 1;
-			for (g = 0; g < 96; g++) for (y = 0; y < h; y++) for (x = 0; x < w; x++)
+			for (g = 0; g < 224; g++) for (y = 0; y < h; y++) for (x = 0; x < w; x++)
 				nb[((size_t)g * h + y) * w + x] = (src[g * h + y] >> (15 - x)) & 1 ? 255 : 0;
 		}
 	}
