@@ -36,6 +36,8 @@ void ui_popup(gd_t *g, const ui_theme *t, const char *title, const char *const *
 void ui_dialog(gd_t *g, const ui_theme *t, const char *title, const char *msg, const char *const *btn, int nb, int sel);
 /* settings / config rows: label, value, kind 0 = text value, 1 = switch (value "1"/"0"), 2 = action arrow */
 typedef struct { const char *label, *value; int kind; } ui_row;
+void ui_stats(gd_t *g, const ui_theme *t, const ui_row *r, int n, int top);
+int ui_stats_per(const ui_theme *t);
 void ui_rows(gd_t *g, const ui_theme *t, const ui_row *r, int n, int sel, int top);
 void ui_props(gd_t *g, const ui_theme *t, const ui_row *r, int n, int top);
 #endif

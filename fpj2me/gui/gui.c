@@ -551,11 +551,17 @@ static int opts_screen(const char *title, int gui_part) {
 	}
 }
 static void stats_page(void) {
-	char ln[16][48]; ui_row rows[16]; char lab[16][24], val[16][32]; int n = genv_stats(ln, 16), i, tp = 0, k;
-	for (i = 0; i < n; i++) { char *c = strchr(ln[i], ':'); if (c) { *c = 0; snprintf(lab[i], 24, "%s", ln[i]); snprintf(val[i], 32, "%s", c + 1 + (c[1] == ' ')); } else { snprintf(lab[i], 24, "%s", ln[i]); val[i][0] = 0; } rows[i].label = lab[i]; rows[i].value = val[i]; rows[i].kind = 0; }
+	char ln[24][48]; ui_row rows[24]; char lab[24][24], val[24][32]; int n, i, top = 0, per, k;
 	for (;;) {
-		ui_clear(&g); ui_header(&g, &th, "System stats", NULL); ui_props(&g, &th, rows, n, tp); ui_softbar(&g, &th, NULL, NULL, "Back"); present();
-		k = get_key(); if (k == K_RSOFT || k == K_OK) return; if (k == K_DOWN) tp += 16; else if (k == K_UP && tp > 0) tp -= 16;
+		n = genv_stats(ln, 24);      /* read again on every redraw: the CPU load and the free RAM change */
+		for (i = 0; i < n; i++) { char *c = strchr(ln[i], ':'); if (c) { *c = 0; snprintf(lab[i], 24, "%s", ln[i]); snprintf(val[i], 32, "%s", c + 1 + (c[1] == ' ')); } else { snprintf(lab[i], 24, "%s", ln[i]); val[i][0] = 0; } rows[i].label = lab[i]; rows[i].value = val[i]; rows[i].kind = 0; }
+		per = ui_stats_per(&th);
+		if (top > n - per) top = n - per; if (top < 0) top = 0;
+		ui_clear(&g); ui_header(&g, &th, "System stats", NULL); ui_stats(&g, &th, rows, n, top); ui_softbar(&g, &th, "Refresh", NULL, "Back"); present();
+		k = get_key();
+		if (k == K_RSOFT) return;
+		if (k == K_DOWN) top++; else if (k == K_UP) top--;
+		else if (k == K_RIGHT) top += per - 1; else if (k == K_LEFT) top -= per - 1;
 	}
 }
 

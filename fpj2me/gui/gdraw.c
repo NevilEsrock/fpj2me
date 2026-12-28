@@ -77,8 +77,14 @@ void gd_vgrad(gd_t *g, int x, int y, int w, int h, uint32_t c0, uint32_t c1) {
 void gd_shadow(gd_t *g, int x, int y, int w, int h, int r, int spread) {
 	for (int s = spread; s >= 1; s--) rr(g, x - s + 1, y + 2, w + 2 * s - 2, h + s, r + s, 0x000000, 70 / spread);
 }
-/* ---- text */
-int gd_font_h(int f) { return fp_fonts[f].height; }
+/* ---- text: the file manager's fonts, so both programs look alike. 0 = 6x13 and 2 = 10x21, 3 = 12x24 (DejaVu Sans Mono, hinted 1-bit),
+   1 = the platform's 8x16. Glyphs 32..127; anything else is drawn as '?'. */
+static const uint8_t font8x16[][16] = {
+#include "../../fpfm/font8x16.h"
+};
+#include "../../fpfm/fontmono.h"
+static const struct { int w, h; const uint16_t *d; } fnt[4] = { { FM_S_W, FM_S_H, fm_s }, { 8, 16, 0 }, { FM_M_W, FM_M_H, fm_m }, { FM_L_W, FM_L_H, fm_l } };
+int gd_font_h(int f) { return fnt[f & 3].h; }
 static unsigned nextch(const char **s) {
 	unsigned c = (unsigned char)**s; (*s)++;
 	if (c < 0x80) return c;
@@ -87,28 +93,31 @@ static unsigned nextch(const char **s) {
 	return '?';
 }
 int gd_text_w(int font, const char *s) {
-	const FontData *f = &fp_fonts[font]; int w = 0;
-	while (*s) { unsigned c = nextch(&s); if (c < 32) c = '?'; w += f->g[c - 32].adv; }
+	int w = 0, cw = fnt[font & 3].w;
+	while (*s) { nextch(&s); w += cw; }
 	return w;
 }
 int gd_text(gd_t *g, int font, int x, int y, const char *s, uint32_t col) {
-	const FontData *f = &fp_fonts[font]; int x0 = x;
+	int x0 = x, cw = fnt[font & 3].w, ch_h = fnt[font & 3].h; const uint16_t *d = fnt[font & 3].d;
 	while (*s) {
-		unsigned ch = nextch(&s); const Glyph *gl; int bs;
-		if (ch < 32) ch = '?';
-		gl = &f->g[ch - 32]; bs = (gl->w + 7) >> 3;
-		if (x + gl->adv > g->cx0 && x < g->cx1)
-			for (int r = 0; r < gl->h; r++) for (int c = 0; c < gl->w; c++)
-				if (f->bits[gl->off + r * bs + (c >> 3)] & (0x80 >> (c & 7))) put(g, x + gl->xo + c, y + gl->yo + r, col);
-		x += gl->adv;
+		unsigned ch = nextch(&s);
+		if (ch < 32 || ch > 127) ch = '?';
+		ch -= 32;
+		if (x + cw > g->cx0 && x < g->cx1)
+			for (int r = 0; r < ch_h; r++) {
+				unsigned row = d ? d[ch * ch_h + r] : (unsigned)font8x16[ch][r] << 8;
+				if (!row) continue;
+				for (int c = 0; c < cw; c++) if (row & (0x8000u >> c)) put(g, x + c, y + r, col);
+			}
+		x += cw;
 	}
 	return x - x0;
 }
 int gd_text_fit(gd_t *g, int font, int x, int y, int maxw, const char *s, uint32_t c) {
-	char b[160]; int n = 0, dots = gd_text_w(font, "...");
+	char b[160]; int n = 0, cw = fnt[font & 3].w, dots = cw * 3;
 	if (gd_text_w(font, s) <= maxw) return gd_text(g, font, x, y, s, c);
 	{ const char *p = s; int w = 0;
-	  while (*p && n < (int)sizeof b - 4) { const char *q = p; unsigned ch = nextch(&p); int aw; if (ch < 32) ch = '?'; aw = fp_fonts[font].g[ch - 32].adv; if (w + aw + dots > maxw) { p = q; break; } w += aw; while (q < p) b[n++] = *q++; } }
+	  while (*p && n < (int)sizeof b - 4) { const char *q = p; nextch(&p); if (w + cw + dots > maxw) { p = q; break; } w += cw; while (q < p) b[n++] = *q++; } }
 	memcpy(b + n, "...", 4);
 	return gd_text(g, font, x, y, b, c);
 }

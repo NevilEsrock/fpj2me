@@ -53,7 +53,13 @@ static void wait_key_sd(void);
 void plat_exit(int code) { if (code) { con_gfx = 0; con_draw(); } jz_report(); jz_shutdown(); fflush(stdout); fflush(stderr); if (code) wait_key_sd(); if (fp_loop && !fp_terminate) { con_gfx = 0; printf("T1 game left, jumping back\n"); fflush(stdout); fp_longjmp(vm_jb, 1); } exit(code); }
 extern unsigned pf_idle_ms, pf_idle_n; unsigned pf_yh_n[34], pf_yh_ms[34], pf_idle_tid_ms[16]; extern unsigned pf_wake_tid;
 uint64_t plat_time_ms(void);
-void plat_yield_ms(uint32_t ms) { uint64_t t = plat_time_ms(); sys_wait_ms(ms); unsigned d = (unsigned)(plat_time_ms() - t); pf_idle_ms += d; pf_idle_n++; unsigned b = ms > 32 ? 33 : ms; pf_yh_n[b]++; pf_yh_ms[b] += d; pf_idle_tid_ms[pf_wake_tid & 15] += d; }
+/* CPU load = share of wall time not spent waiting (the VM frame limiter / the GUI's key wait); 500 ms windows, the last 20 kept */
+static uint32_t cl_idle, cl_t0, cl_s0; static int cl_val, cl_ring[20], cl_n;
+static void cpu_tick(void) {
+	uint32_t now = (uint32_t)plat_time_ms(), el = now - cl_t0;
+	if (el >= 500) { uint32_t sl = cl_idle - cl_s0; if (sl > el) sl = el; cl_val = (int)(100 - sl * 100 / el); cl_ring[cl_n++ % 20] = cl_val + 1; cl_t0 = now; cl_s0 = cl_idle; }
+}
+void plat_yield_ms(uint32_t ms) { uint64_t t = plat_time_ms(); sys_wait_ms(ms); unsigned d = (unsigned)(plat_time_ms() - t); cl_idle += d; cpu_tick(); pf_idle_ms += d; pf_idle_n++; unsigned b = ms > 32 ? 33 : ms; pf_yh_n[b]++; pf_yh_ms[b] += d; pf_idle_tid_ms[pf_wake_tid & 15] += d; }
 
 /* ------------------------------------------------------------ config */
 #if LIBC_SDIO >= 3
@@ -798,17 +804,47 @@ int genv_event(int *key, int *down) {
 }
 int genv_can_alloc(size_t n) { return plat_can_alloc(n); }
 uint32_t genv_ms(void) { return sys_timer_ms(); }
-void genv_sleep(int ms) { sys_wait_ms(ms); }
+void genv_sleep(int ms) { uint32_t t = (uint32_t)plat_time_ms(); sys_wait_ms(ms); cl_idle += (uint32_t)plat_time_ms() - t; cpu_tick(); }
 const char *genv_data_dir(void) { return cfg.data_dir; }
 const char *genv_cfg_path(void) { return cfgpath_cur; }
 void genv_folder_of(const char *jar, char *dir, size_t dn, char *folder) { game_dir_path(jar, dir, dn, folder); }
 void genv_full_path(const char *jar, char *out, size_t n) { full_jar_path(jar, out, n); }
+extern struct _mchunk_ *_heap; extern int _chip;
 int genv_stats(char l[][48], int max) {
-	int n = 0;
-	if (n < max) snprintf(l[n++], 48, "Heap free: %u of %u KB", (unsigned)(heap_free_bytes() >> 10), (unsigned)(heap_total_bytes() >> 10));
-	if (n < max) snprintf(l[n++], 48, "Free RAM block: %u KB", (unsigned)(largest_block() >> 10));
-	if (n < max) snprintf(l[n++], 48, "LCD: %ux%u", lcd_w, lcd_h);
-	if (n < max) snprintf(l[n++], 48, "Running: %u s", (unsigned)(plat_time_ms() / 1000));
+	int n = 0, i, peak; uint32_t tot = 0, fr = 0, big = 0, cpu, ahb, raw, up = (uint32_t)(plat_time_ms() / 1000);
+	struct _mchunk_ *c; struct _mfree_ *f;
+	extern int swap_on; extern uint32_t swap_cap;
+#define L(...) do { if (n < max) snprintf(l[n++], 48, __VA_ARGS__); } while (0)
+	cpu_tick(); peak = cl_val; for (i = 0; i < 20; i++) if (cl_ring[i] - 1 > peak) peak = cl_ring[i] - 1;
+	for (c = _heap; c; ) {
+		intptr_t sz = c->size;
+		if (sz < 0) { if (sz == -(intptr_t)sizeof(void*)) break; tot += (uint32_t)-sz; c = (struct _mchunk_*)((char*)c - sz); }
+		else { tot += (uint32_t)sz; c = (struct _mchunk_*)((char*)c + sz); }
+	}
+	for (f = _mfree0; f; f = f->next) { uint32_t sz = (uint32_t)(((struct _mchunk_*)f)[-1].size); fr += sz; if (sz > big) big = sz; }
+	{ uint32_t t, addr = 0x8b00004c, r, fq;     /* same decoding as the platform's get_cpu_freq()/get_ahb_freq() */
+	  if (_chip >= 2) { t = 10u | 80u << 8 | 96u << 16 | 120u << 24; if (_chip == 3) t = 10u | 80u << 8 | 40u << 16 | 60u << 24, addr -= 0xc; }
+	  else t = 10u | 40u << 8 | 80u << 16 | 80u << 24;
+	  r = *(volatile uint32_t *)addr; raw = r; fq = (t >> (r & 3) * 8 & 0xff) * 2600000u; cpu = fq;
+	  if (_chip == 3) ahb = (*(volatile uint32_t *)0x8b000040 & 4) ? fq >> 1 : fq;
+	  else if (*(volatile uint32_t *)0x8b00004c & 4) ahb = 104000000u; else ahb = fq >> 1; }
+	L("CPU load: %d%% (peak %d%%)", cl_val, peak);
+	L("CPU clock: %u MHz", (unsigned)(cpu / 1000000));
+	L("Bus clock: %u MHz", (unsigned)(ahb / 1000000));
+	L("Clock reg: 0x%x", (unsigned)raw);
+	L("RAM total: %u K", (unsigned)(tot >> 10));
+	L("RAM used: %u K", (unsigned)((tot - fr) >> 10));
+	L("RAM free: %u K", (unsigned)(fr >> 10));
+	L("Largest block: %u K", (unsigned)(big >> 10));
+	L("Java heap: %u of %u K free", (unsigned)(heap_free_bytes() >> 10), (unsigned)(heap_total_bytes() >> 10));
+	L("Reserve: %d K", cfg.reserve_kb);
+	L("Swap: %s", swap_on ? "on" : "off");
+	if (swap_on) L("Swap limit: %u K", (unsigned)(swap_cap >> 10));
+	L("Jazelle: %s", cfg.jazelle);
+	L("LCD: %ux%u", lcd_w, lcd_h);
+	if (gfx_midlet_w > 0) L("Game screen: %dx%d", gfx_midlet_w, gfx_midlet_h);
+	L("Uptime: %u:%02u:%02u", (unsigned)(up / 3600), (unsigned)(up / 60 % 60), (unsigned)(up % 60));
+#undef L
 	return n;
 }
 

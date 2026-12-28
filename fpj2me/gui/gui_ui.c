@@ -8,14 +8,12 @@ const ui_pal ui_bright = { 0xf1f3f8, 0xffffff, 0x2f6df0, 0x1a2233, 0x66728c, 0x3
 const ui_pal *ui_p = &ui_dark;
 void ui_set_theme(int bright) { ui_p = bright ? &ui_bright : &ui_dark; }
 
-/* fstep: 0 default for the screen, 1 small, 2 medium, 3 large (only 3 font sizes exist, so the steps differ in body / title / small text) */
+/* fstep: 0 = default for the screen, 1 small (6x13), 2 medium (10x21), 3 large (12x24); the default is the file manager's 8x16 (6x13 on a screen under 200 wide).
+   Same fonts as fpfm: no bold, so emphasis is by colour; secondary text is one step smaller. */
 void ui_theme_init(ui_theme *t, int w, int h, int row_h, int fstep) {
-	int big = w >= 200 && h >= 240, auto_h;
+	int big = w >= 200 && h >= 240, auto_h, st = fstep == 1 ? 0 : fstep == 2 ? 2 : fstep == 3 ? 3 : (w >= 200 ? 1 : 0);
 	t->w = w; t->h = h; t->pad = big ? 8 : 5;
-	t->f_body = big ? 1 : 0; t->f_bold = big ? 4 : 3; t->f_small = 0; t->f_title = big ? 4 : 3;
-	if (fstep == 1) { t->f_body = 0; t->f_bold = 3; t->f_small = 0; t->f_title = 3; }
-	else if (fstep == 2) { t->f_body = 2; t->f_bold = 4; t->f_small = 0; t->f_title = 4; }
-	else if (fstep == 3) { t->f_body = 2; t->f_bold = 5; t->f_small = 1; t->f_title = 5; }
+	t->f_body = t->f_bold = t->f_title = st; t->f_small = st > 0 ? st - 1 : 0;
 	t->hdr_h = gd_font_h(t->f_title) + (big ? 12 : 8);
 	t->bar_h = gd_font_h(t->f_small) + (big ? 12 : 8);
 	auto_h = big ? 46 : 30;
@@ -224,6 +222,19 @@ void ui_rows(gd_t *g, const ui_theme *t, const ui_row *r, int n, int sel, int to
 		else if (q->kind == 2) gd_text(g, t->f_bold, x + w - 14, y + (rh - 3 - gd_font_h(t->f_bold)) / 2, ">", on ? ui_p->on_sel : UI_DIM);
 		if (q->kind != 2 && q->kind != 1) gd_text_m(g, t->f_small, vx, y + 5 + gd_font_h(t->f_bold), w - 16, q->value, on ? ui_p->on_sel_dim : UI_DIM, on);
 		else if (q->kind == 1) gd_text_m(g, t->f_small, vx, y + 5 + gd_font_h(t->f_bold), w - 50, q->value[0] == '1' ? "On" : "Off", on ? ui_p->on_sel_dim : UI_DIM, on);
+	}
+	gd_unclip(g); scrollbar(g, t, n, per, top);
+}
+/* one line per statistic: label left, value right; top = first visible line, scrollbar when it does not all fit */
+int ui_stats_per(const ui_theme *t) { return (view_h(t) - 6) / (gd_font_h(t->f_body) + 6); }
+void ui_stats(gd_t *g, const ui_theme *t, const ui_row *r, int n, int top) {
+	int lh = gd_font_h(t->f_body) + 6, per = ui_stats_per(t), i, x = t->pad + 2, w = t->w - t->pad * 2 - 6;
+	gd_clip(g, 0, t->hdr_h, t->w, view_h(t));
+	for (i = 0; i < per && top + i < n; i++) {
+		int y = t->hdr_h + 5 + i * lh, vw = gd_text_w(t->f_body, r[top + i].value);
+		gd_text(g, t->f_body, x, y, r[top + i].label, UI_DIM);
+		gd_text(g, t->f_body, x + w - vw, y, r[top + i].value, UI_TXT);
+		gd_rect(g, x, y + lh - 3, w, 1, UI_LINE);
 	}
 	gd_unclip(g); scrollbar(g, t, n, per, top);
 }
