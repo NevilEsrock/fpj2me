@@ -572,6 +572,9 @@ static void pause_menu(void) {
 		pm_show();
 		key = pm_wait_key(); k = key_remap(key & 0x7fff);
 		if (key == (0x01 | 0x8000) || k == 0x09) break;                         /* Dial+Power again, or Right soft: resume */
+		if (k == '0') break;                                                     /* 0: resume */
+		if (k == '4') k = 0x04; else if (k == '6') k = 0x05;                   /* number keys: 2/4 up, 8/6 down, 5 = OK */
+		else if (k == '2') k = 0x04; else if (k == '8') k = 0x05; else if (k == '5') k = 0x0d;
 		if (k == 0x04) { do sel = (sel + 5) % 6; while (0); }
 		else if (k == 0x05) sel = (sel + 1) % 6;
 		else if (k == 0x0d || k == 0x08) {
@@ -779,6 +782,7 @@ int genv_event(int *key, int *down) {
 	if (type == EVENT_QUIT) { fp_terminate = 1; plat_exit(0); }
 	return 0;
 }
+int genv_can_alloc(size_t n) { return plat_can_alloc(n); }
 uint32_t genv_ms(void) { return sys_timer_ms(); }
 void genv_sleep(int ms) { sys_wait_ms(ms); }
 const char *genv_data_dir(void) { return cfg.data_dir; }

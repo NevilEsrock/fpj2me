@@ -25,9 +25,11 @@ int genv_event(int *key, int *down) {
 	{ struct { const char *s; int k; } t[] = { {"up",4},{"dn",5},{"lf",6},{"rt",7},{"ls",8},{"rs",9},{"ok",13},{"*",42},{"#",35},{0} }; int i;
 	  for (i = 0; t[i].s; i++) if (!strcmp(t[i].s, tok)) break;
 	  *key = t[i].s ? t[i].k : tok[0]; }
-	if (!strcmp(tok, "okl")) { *key = 13; *down = 1; up_pending = 13; tms += 700; hold = 1; return 1; }
+	if (!strcmp(tok, "w")) { tms += 300; return 0; }
+	if (!strcmp(tok, "okl") || !strcmp(tok, "*l") || !strcmp(tok, "1l")) { *key = tok[0] == 'o' ? 13 : tok[0]; *down = 1; up_pending = *key; tms += 700; hold = 1; return 1; }
 	*down = 1; up_pending = *key; return 1;
 }
+int genv_can_alloc(size_t n) { (void)n; return getenv("FPG_LOWMEM") ? 0 : 1; }
 uint32_t genv_ms(void) { return tms += 10; }
 void genv_sleep(int ms) { tms += ms; }
 const char *genv_data_dir(void) { return dd; }

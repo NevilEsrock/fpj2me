@@ -13,6 +13,7 @@ const char *genv_cfg_path(void);                 /* fpjvm.cfg */
 void genv_folder_of(const char *jar, char *dir, size_t dn, char *folder);   /* data folder of a jar */
 void genv_full_path(const char *jar, char *out, size_t n);
 int genv_stats(char lines[][48], int max);        /* lines for the System Stats page */
+int genv_can_alloc(size_t n);                    /* 1 if n bytes can be taken without running the heap dry */
 const char *gui_run(void);                       /* the GUI: returns the jar to run, or NULL to quit */
 #endif
 

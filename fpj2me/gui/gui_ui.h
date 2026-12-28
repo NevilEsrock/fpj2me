@@ -21,7 +21,9 @@ void ui_set_theme(int bright);
 #define UI_LINE (ui_p->line)
 #define UI_GREEN 0x3fb950
 #define UI_RED 0xe5534b
-void ui_theme_init(ui_theme *t, int w, int h, int row_h);
+void ui_theme_init(ui_theme *t, int w, int h, int row_h, int fstep);
+extern int ui_marq_speed; extern uint32_t ui_marq_now, ui_marq_t0; extern int ui_marq_need;
+int gd_text_m(gd_t *g, int font, int x, int y, int maxw, const char *s, uint32_t c, int on);   /* like gd_text_fit, scrolls when on and wider */
 void ui_clear(gd_t *g);
 void ui_header(gd_t *g, const ui_theme *t, const char *title, const char *right);
 void ui_softbar(gd_t *g, const ui_theme *t, const char *l, const char *c, const char *r);

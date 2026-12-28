@@ -2,6 +2,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include "guiutil.h"
+#include "gui_env.h"
+void *gui_malloc(size_t n) { return genv_can_alloc(n + 24576) ? malloc(n) : NULL; }
+void *gui_calloc(size_t n, size_t m) { return genv_can_alloc(n * m + 24576) ? calloc(n, m) : NULL; }
+#define malloc(n) gui_malloc(n)
+#define calloc(n, m) gui_calloc(n, m)
 
 /* ---- manifest */
 static int ci_eq(const char *a, const char *b, size_t n) { for (; n; n--, a++, b++) { char x = *a, y = *b; if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; if (x != y) return 0; } return 1; }

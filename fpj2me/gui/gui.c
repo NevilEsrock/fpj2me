@@ -7,6 +7,8 @@
 #include "gui_ui.h"
 #include "guiutil.h"
 #include "../../fpfm/fs.h"
+#define malloc(n) gui_malloc(n)
+#define calloc(n, m) gui_calloc(n, m)
 
 enum { K_DIAL = 1, K_UP = 4, K_DOWN = 5, K_LEFT = 6, K_RIGHT = 7, K_LSOFT = 8, K_RSOFT = 9, K_OK = 0x0d, K_STAR = 0x2a, K_HASH = 0x23, KEY_LONG = 0x100 };
 
@@ -44,6 +46,8 @@ typedef struct { gopt o; int view; } guiopt;
 static const guiopt gui_opts[] = {
 	{ { "gui_theme", "Theme", T_ENUM, "dark|bright", 0, 0, "dark", 0 }, V_ALL },
 	{ { "gui_sort", "Sort by", T_ENUM, "name|folder", 0, 0, "name", 0 }, V_ALL },
+	{ { "gui_font", "Font size", T_ENUM, "default|small|medium|large", 0, 0, "default", 0 }, V_ALL },
+	{ { "gui_marquee", "Text marquee", T_ENUM, "off|slow|medium|fast", 0, 0, "medium", 0 }, V_ALL },
 	{ { "gui_row_h", "Row height", T_NUM, NULL, 24, 90, "0", 0 }, V_LIST },
 	{ { "gui_show_jar", "Show jar name", T_BOOL, NULL, 0, 1, "1", 0 }, V_LIST },
 	{ { "gui_grid_cols", "Grid columns", T_NUM, NULL, 1, 6, "3", 0 }, V_GRID },
@@ -80,7 +84,9 @@ static void load_settings(void) {
 	s_sort = s_get("gui_sort", b, sizeof b) && !strcmp(b, "folder");
 	if (s_cols < 1) s_cols = 1; if (s_cols > 6) s_cols = 6; if (s_rows < 1) s_rows = 1; if (s_rows > 6) s_rows = 6;
 	if (s_get("gui_last_dir", last_dir, sizeof last_dir) == 0) strcpy(last_dir, "/");
-	ui_theme_init(&th, W, H, s_row_h);
+	{ int fs = 0; if (s_get("gui_font", b, sizeof b)) fs = !strcmp(b, "small") ? 1 : !strcmp(b, "medium") ? 2 : !strcmp(b, "large") ? 3 : 0;
+	  ui_marq_speed = 60; if (s_get("gui_marquee", b, sizeof b)) ui_marq_speed = !strcmp(b, "off") ? 0 : !strcmp(b, "slow") ? 30 : !strcmp(b, "fast") ? 110 : 60;
+	  ui_theme_init(&th, W, H, s_row_h, fs); }
 }
 
 /* ------------------------------------------------------------------ keys */
@@ -90,27 +96,29 @@ static int remap(int k) {
 }
 /* Next key press. Arrow keys repeat while held; OK held for half a second comes back with KEY_LONG. */
 static int (*idle_fn)(void);     /* set while the main screen waits for a key: loads one icon at a time when nothing is pressed */
+static int symkeys;      /* text entry: 1 and * act on release so that a long press can open the symbol grid */
 static int get_key(void) {
-	static int held, ok_wait, ok_swallow, repeating; static uint32_t held_t, next_rep, ok_t, last_in;
+	static int held, lk, lks, repeating; static uint32_t next_rep, lk_t, last_in;
+	static uint32_t tick_t;
 	if (held && !repeating) next_rep = genv_ms() + 350;    /* the delay before repeating counts from after the redraw */
 	for (;;) {
 		int key, down; uint32_t now = genv_ms();
 		if (genv_event(&key, &down)) {
-			key = remap(key & 0x7fff); last_in = now;
+			key = remap(key & 0x7fff); last_in = now; ui_marq_t0 = ui_marq_now = now; ui_marq_need = 0;
 			if (down) {
-				if (key == K_OK) { ok_wait = 1; ok_t = now; held = 0; }
+				if (key == K_OK || (symkeys && (key == '1' || key == K_STAR))) { if (!lk) { lk = key; lks = 1; lk_t = now; } held = 0; }
 				else if (key == held) { /* the same key again without a release: not a new press */ }
-				else { held = key; held_t = now; repeating = 0; next_rep = now + 380; return key; }
+				else { held = key; repeating = 0; next_rep = now + 380; return key; }
 			} else {
-				if (key == K_OK) { if (ok_wait) { ok_wait = 0; return K_OK; } ok_swallow = 0; }
+				if (lk && key == lk) { int w = lks; lk = 0; lks = 0; if (w == 1) return key; continue; }   /* released: a short press, unless the long press was already returned */
 				if (key == held) held = 0;
 			}
 			continue;
 		}
-		if (ok_wait && now - ok_t >= 500) { ok_wait = 0; ok_swallow = 1; return K_OK | KEY_LONG; }
+		if (lk && lks == 1 && now - lk_t >= (lk == K_OK ? 500u : 600u)) { lks = 2; return lk | KEY_LONG; }
 		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 20; repeating = 1; return held; }
-		(void)held_t; (void)ok_swallow;
-		if (idle_fn && !held && !ok_wait && now - last_in >= 60 && idle_fn()) return 0;
+		if (ui_marq_need && ui_marq_speed && now - tick_t >= 70) { tick_t = now; ui_marq_now = now; ui_marq_need = 0; return 0; }    /* marquee: redraw */
+		if (idle_fn && !held && !lk && now - last_in >= 60 && idle_fn()) return 0;
 		genv_sleep(8);
 	}
 }
@@ -140,7 +148,7 @@ static void draw_main(void);
 /* The screen behind a pop-up is drawn once and kept as a picture, so moving in the pop-up only redraws the pop-up. */
 static uint16_t *snap_take(bg_fn bg) {
 	uint16_t *p = NULL;
-	if (bg) { bg(); p = malloc((size_t)W * H * 2); if (p) memcpy(p, g.px, (size_t)W * H * 2); }
+	{ if (bg) bg(); p = genv_can_alloc((size_t)W * H * 2 + 98304) ? malloc((size_t)W * H * 2) : NULL; if (p) memcpy(p, g.px, (size_t)W * H * 2); }
 	return p;
 }
 static void snap_show(uint16_t *p, bg_fn bg) { if (p) memcpy(g.px, p, (size_t)W * H * 2); else if (bg) bg(); else ui_clear(&g); }
@@ -184,39 +192,70 @@ static int dialog(bg_fn bg, const char *title, const char *msg, const char *cons
 static void message(bg_fn bg, const char *title, const char *msg) { static const char *const b[] = { "OK" }; dialog(bg, title, msg, b, 1, 0); }
 static int confirm(bg_fn bg, const char *title, const char *msg, const char *yes) { const char *b[2]; b[0] = yes; b[1] = "Cancel"; return dialog(bg, title, msg, b, 2, 1) == 0; }
 
-/* Text entry with the phone keypad (press a key repeatedly to cycle through its letters). */
-static const char *const keytab[10] = { " 0", ".,/_-:;=@&?!1", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
-static int text_entry(const char *title, char *buf, int n, bg_fn bg) {
-	char t[160]; int len, caps = 0, num = 0, last = -1, cyc = 0; uint32_t last_t = 0;
-	snprintf(t, sizeof t, "%s", buf); len = (int)strlen(t);
-	numpad = 0;
+/* Text entry with the phone keypad, like the file manager: 2-9 multi-tap letters, 1 punctuation, 0 space then 0,
+   * symbol cycle, # mode (abc / Abc / ABC / 123); a long press on 1 or * opens a grid of symbols. */
+static const char *const keytab[10] = { " 0", ".,'?!-1@:/_", "abc2", "def3", "ghi4", "jkl5", "mno6", "pqrs7", "tuv8", "wxyz9" };
+static const char *const sym_tab = "@#$%&*()+-=/\\:;\"<>[]{}_~^|`!?.,'";
+static const char *const mode_nm[] = { "abc", "Abc", "ABC", "123" };
+/* grid of symbols; returns the chosen character, 0 on Back */
+static int sym_grid(const char *set, bg_fn bg) {
+	int n = (int)strlen(set), cw = gd_text_w(th.f_body, "W") + 10, ch = gd_font_h(th.f_body) + 8, cols, rows, s = 0, bw, bh, bx, by, i;
+	cols = (W - 24) / cw; if (cols > 8) cols = 8; if (cols < 1) cols = 1;
+	rows = (n + cols - 1) / cols; cols = (n + rows - 1) / rows;
+	bw = cols * cw + 8; bh = rows * ch + 8; bx = (W - bw) / 2; by = th.hdr_h + (H - th.hdr_h - th.bar_h - bh) / 2; if (by < th.hdr_h) by = th.hdr_h;
 	for (;;) {
-		int k; const char *shown; char line[170];
+		int k;
 		if (bg) bg(); else ui_clear(&g);
-		ui_header(&g, &th, title, num ? "123" : caps ? "ABC" : "abc");
+		gd_rrect(&g, bx, by, bw, bh, 7, UI_CARD); gd_rframe(&g, bx, by, bw, bh, 7, UI_ACC);
+		for (i = 0; i < n; i++) {
+			char c[2]; int x = bx + 4 + (i % cols) * cw, y = by + 4 + (i / cols) * ch; c[0] = set[i]; c[1] = 0;
+			if (i == s) gd_rrect(&g, x, y, cw, ch, 5, UI_ACC);
+			gd_text_c(&g, th.f_body, x + cw / 2, y + 4, cw, c, UI_TXT);
+		}
+		ui_softbar(&g, &th, "Insert", NULL, "Cancel"); present();
+		k = get_key();
+		if (k == K_LEFT && s > 0) s--; else if (k == K_RIGHT && s < n - 1) s++;
+		else if (k == K_UP && s >= cols) s -= cols; else if (k == K_DOWN && s + cols < n) s += cols;
+		else if (k == K_DOWN && s / cols < rows - 1) s = n - 1;
+		else if (k == K_OK || k == K_LSOFT || k == (K_OK | KEY_LONG)) return (unsigned char)set[s];
+		else if (k == K_RSOFT) return 0;
+	}
+}
+static int text_entry(const char *title, char *buf, int n, bg_fn bg) {
+	char t[160]; int len, mode = 0, last = -1, cyc = 0, upper = 0; uint32_t last_t = 0;
+	snprintf(t, sizeof t, "%s", buf); len = (int)strlen(t);
+	numpad = 0; symkeys = 1;
+	for (;;) {
+		int k; char line[170];
+		if (bg) bg(); else ui_clear(&g);
+		ui_header(&g, &th, title, mode_nm[mode]);
 		gd_rrect(&g, 6, th.hdr_h + 8, W - 12, gd_font_h(th.f_body) * 3 + 14, 7, UI_CARD);
 		gd_rframe(&g, 6, th.hdr_h + 8, W - 12, gd_font_h(th.f_body) * 3 + 14, 7, UI_ACC);
-		snprintf(line, sizeof line, "%s_", t); shown = line;
-		{ int fw = W - 24, ln = 0, y = th.hdr_h + 14; const char *p = shown;      /* wrap over three lines */
+		snprintf(line, sizeof line, "%s_", t);
+		{ int fw = W - 24, ln = 0, y = th.hdr_h + 14; const char *p = line;      /* wrap over three lines */
 		  while (*p && ln < 3) { int m = 0, w = 0; char seg[100];
 			while (p[m] && m < 98 && w + 8 <= fw) { seg[m] = p[m]; m++; seg[m] = 0; w = gd_text_w(th.f_body, seg); }
 			if (w > fw && m > 1) m--;
 			seg[m] = 0; gd_text(&g, th.f_body, 12, y + ln * gd_font_h(th.f_body), seg, UI_TXT); p += m; ln++; } }
 		ui_softbar(&g, &th, "Cancel", "OK", "Del"); present();
 		k = get_key();
-		if (k == K_OK || k == (K_OK | KEY_LONG)) { snprintf(buf, n, "%s", t); numpad = 1; return 1; }
-		if (k == K_LSOFT) { numpad = 1; return 0; }
+		if (k == K_OK) { snprintf(buf, n, "%s", t); numpad = 1; symkeys = 0; return 1; }
+		if (k == K_LSOFT) { numpad = 1; symkeys = 0; return 0; }
 		if (k == K_RSOFT) { if (len > 0) t[--len] = 0; last = -1; }
-		else if (k == K_STAR) { if (!num && caps) { num = 1; caps = 0; } else if (num) num = 0; else caps = 1; last = -1; }
-		else if (k >= '0' && k <= '9') {
-			int d = k - '0'; const char *set = keytab[d]; int sl = (int)strlen(set);
-			if (num) { if (len < (int)sizeof t - 2 && len < n - 1) { t[len++] = (char)k; t[len] = 0; } continue; }
-			if (d == 1 || d == 0) { /* symbols / space */ }
-			{ uint32_t now = genv_ms(); char c;
-			  if (last == d && now - last_t < 900 && len > 0) { cyc = (cyc + 1) % sl; len--; } else { cyc = 0; last = d; }
-			  c = set[cyc]; if (caps && c >= 'a' && c <= 'z') c -= 32;
-			  if (len < (int)sizeof t - 2 && len < n - 1) { t[len++] = c; t[len] = 0; }
-			  last_t = now; }
+		else if (k == K_HASH) { mode = (mode + 1) % 4; last = -1; }
+		else if (k == (K_STAR | KEY_LONG) || k == ('1' | KEY_LONG)) {
+			int c = sym_grid(k == (K_STAR | KEY_LONG) ? sym_tab : keytab[1], bg); last = -1;
+			if (c && len < (int)sizeof t - 2 && len < n - 1) { t[len++] = (char)c; t[len] = 0; }
+		}
+		else if (k == K_STAR || (k >= '0' && k <= '9')) {
+			const char *set = k == K_STAR ? sym_tab : keytab[k - '0']; int sl = (int)strlen(set), id = k == K_STAR ? 100 : k - '0'; uint32_t now = genv_ms(); char c;
+			if (mode == 3 && k != K_STAR) { if (len < (int)sizeof t - 2 && len < n - 1) { t[len++] = (char)k; t[len] = 0; } last = -1; continue; }
+			if (last == id && now - last_t < 900 && len > 0) { cyc = (cyc + 1) % sl; len--; }
+			else { char pc = len ? t[len - 1] : 0; cyc = 0; last = id;
+				upper = mode == 2 || (mode == 1 && (!pc || pc == ' ' || pc == '.' || pc == '!' || pc == '?')); }
+			c = set[cyc]; if (upper && c >= 'a' && c <= 'z') c -= 32;
+			if (len < (int)sizeof t - 2 && len < n - 1) { t[len++] = c; t[len] = 0; }
+			last_t = now;
 		}
 		else if (k == K_LEFT || k == K_RIGHT || k == K_UP || k == K_DOWN) last = -1;
 	}
@@ -543,7 +582,7 @@ static int add_config(cfgset *cs) {
 	}
 }
 /* Editor for APP.CFG of one content. */
-static void midlet_config(content *c) {
+static int midlet_config(content *c) {
 	char dir[300], path[320]; cfgent ents[MAXC], orig[MAXC]; cfgset cs = { ents, 0 }, os = { orig, 0 };
 	int s = 0, tp = 0, changed = 0, k, per;
 	content_dir(c, dir, sizeof dir); join(path, sizeof path, dir, "APP.CFG");
@@ -568,9 +607,9 @@ static void midlet_config(content *c) {
 			if (s == cs.n && 0) continue;
 			for (i = 0; i < os.n; i++) if (cs_find(&cs, orig[i].key) < 0) gcfg_unset(path, orig[i].key);
 			for (i = 0; i < cs.n; i++) gcfg_set(path, ents[i].key, ents[i].val);
-			fs_sync(); message(NULL, "Saved", "Applies to this game only."); return;
+			fs_sync(); message(NULL, "Saved", "Applies to this game only."); return 1;
 		} else if (k == K_RSOFT) {
-			if (!changed || confirm(NULL, "Discard changes?", "The changes were not saved.", "Discard")) return;
+			if (!changed || confirm(NULL, "Discard changes?", "The changes were not saved.", "Discard")) return 0;
 		}
 	}
 }
@@ -653,17 +692,18 @@ static int new_midlet(void) {
 	char jar[220], folder[72]; static const char *const b[] = { "Run", "Configure and Run", "Back" }; int c, i;
 	for (;;) {
 		if (!browse(jar, sizeof jar, "New MIDlet")) return 0;
-		c = dialog(redraw_bg, "New MIDlet", base_name(jar), b, 3, 0);
-		if (c < 0 || c == 2) continue;          /* Back: the file browser again, on the same file */
-		if (susp_name[0] && !confirm(redraw_bg, "Start another game?", "The paused game is closed.", "Start")) continue;
-		break;
+		for (;;) {
+			c = dialog(redraw_bg, "New MIDlet", base_name(jar), b, 3, 0);
+			if (c < 0 || c == 2) break;          /* Back: the file browser again, on the same file */
+			if (susp_name[0] && !confirm(redraw_bg, "Start another game?", "The paused game is closed.", "Start")) continue;
+			if (!before_first_run(jar, folder, sizeof folder)) { message(redraw_bg, "Failed", "Could not make the data folder."); return 0; }
+			scan();
+			for (i = 0; i < nct; i++) if (!strcmp(ct[i].folder, folder)) { sel = i; break; }
+			if (c == 1 && i < nct && !midlet_config(&ct[i])) continue;   /* Back from the config: not saved, nothing runs */
+			{ char full[220]; genv_full_path(jar, full, sizeof full); set_str(jar_out, sizeof jar_out, full); }
+			return 1;
+		}
 	}
-	if (!before_first_run(jar, folder, sizeof folder)) { message(redraw_bg, "Failed", "Could not make the data folder."); return 0; }
-	scan();
-	for (i = 0; i < nct; i++) if (!strcmp(ct[i].folder, folder)) { sel = i; break; }
-	if (c == 1 && i < nct) midlet_config(&ct[i]);
-	{ char full[220]; genv_full_path(jar, full, sizeof full); set_str(jar_out, sizeof jar_out, full); }
-	return 1;
 }
 static int main_menu(void) {      /* 1 = a game was chosen to run; Back always goes one step back, not all the way to the contents */
 	static const char *const m[] = { "New MIDlet", "Refresh Contents", "Configurations", "View type", "System Stats" };

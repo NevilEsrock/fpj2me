@@ -42,7 +42,7 @@ int main(int argc, char **argv) {
 	mk(9, "unknown_game_a", "", "", 0, -1, 0x4a5268);
 	mk(10, "old_midlet", "", "", 0, -1, 0x4a5268);
 	mk(11, "test3", "", "", 0, -1, 0x4a5268);
-	gd_init(&g, fbuf, W, H); ui_theme_init(&t, W, H, 0);
+	gd_init(&g, fbuf, W, H); ui_theme_init(&t, W, H, 0, 0);
 	/* 1 list view */
 	ui_clear(&g); ui_header(&g, &t, "FPJVM", "12 midlets"); ui_list(&g, &t, items, n, 1, 0, 1); ui_softbar(&g, &t, "Menu", "Run", "Exit"); save("01_list");
 	/* list, scrolled to the partial entries */
