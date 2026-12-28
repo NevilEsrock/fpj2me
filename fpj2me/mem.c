@@ -271,6 +271,13 @@ ref_t heap_alloc(Class *cls, uint32_t arrlen) {
     return a;
 }
 
+/* A block of the Java heap lent out as plain memory (the suspended GUI uses it). Nothing marks it, so it is garbage as soon as the
+   caller stops using it, and the next collection takes it back. The game must not run while it is in use (Suspend freezes it). */
+uint8_t *heap_borrow(uint32_t bytes) {
+    ref_t a = heap_alloc(class_array_by_name("[B"), (int)bytes);
+    return a ? (uint8_t *)R2P(a) + 8 : NULL;
+}
+
 void gc_mark_word(uint32_t w) {
     if (w < heap_lo || w >= heap_hi || (w & 7)) return;
     uint32_t g = (w - heap_lo) >> 3;

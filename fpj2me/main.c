@@ -595,28 +595,32 @@ static void pause_menu(void) {
 			}
 			if (sel == 1) {   /* Suspend: the GUI (kept in RAM) over the frozen game; Resume brings the picture back */
 				extern const char *gui_suspended(const char *jar);
-				size_t fn = (size_t)lcd_w * lcd_h * 2; uint16_t *fsave = plat_can_alloc(fn + 8192) ? malloc(fn) : NULL;
-				const char *nj; int kt = key_turn;
-				if (!fsave || !plat_can_alloc(40960 + 8192 + 98304)) {
-					free(fsave);
+				size_t fn = (size_t)lcd_w * lcd_h * 2, ss = 40960, an = 2 * fn + ss + 32768; uint16_t *fsave = NULL; char *stk = NULL;
+				uint8_t *ar; const char *nj; int kt = key_turn;
+				/* RAM for the GUI: first a block of the Java heap (pictures are swapped out to make room when swap is on), else what the reserve has left */
+				{ extern uint8_t *heap_borrow(uint32_t bytes); extern void gui_arena_set(void *p, size_t n);
+				  ar = heap_borrow((uint32_t)an);
+				  if (ar) { fsave = (uint16_t *)ar; stk = (char *)ar + fn; gui_arena_set(ar + fn + ss, an - fn - ss); printf("suspend: %u KB borrowed from the Java heap\n", (unsigned)(an >> 10)); }
+				  else if (plat_can_alloc(fn + ss + 8192 + 98304 + 8192)) { fsave = malloc(fn); stk = malloc(ss); } }
+				if (!fsave || !stk) {
+					if (!ar) { free(fsave); free(stk); }
 					pm_box(bx, by, bw, bh, "Suspend");
 					{ char nb[48]; pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent, "Not enough memory", 0xffff);
-					  snprintf(nb, sizeof nb, "free %u KB, needs %u KB", (unsigned)(largest_block() >> 10), (unsigned)((fn + 40960 + 8192 + 98304 + 4096) >> 10));
+					  snprintf(nb, sizeof nb, "free %u KB, needs %u KB", (unsigned)(largest_block() >> 10), (unsigned)((fn + ss + 8192 + 98304 + 8192) >> 10));
 					  pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + lh, nb, 0xffff);
-					  pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + 2 * lh, "(reserve_kb in cfg)", 0xffff); }
+					  pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + 2 * lh, "(reserve_kb, or swap = 1)", 0xffff); }
 					pm_show(); pm_wait_key(); continue;
 				}
 				for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
 				memcpy(fsave, framebuf, fn);
 				key_turn = 0;
-				{ size_t ss = 40960; char *stk = plat_can_alloc(ss + 8192) ? malloc(ss) : NULL;     /* the GUI gets a stack of its own: the phone's is 36 KB and already deep here */
-				  if (stk) memset(stk, 0xA5, ss);
-				  nj = stk ? fp_call_on_stack(gui_suspended, fp_cur_jar, stk + ss) : gui_suspended(fp_cur_jar);
-				  if (stk) { size_t u = 0; while (u < ss && (unsigned char)stk[u] == 0xA5) u++; u = ss - u; printf("suspended GUI used %u bytes of stack\n", (unsigned)u); }
-				  free(stk); }
+				memset(stk, 0xA5, ss);     /* the GUI gets a stack of its own: the phone's is 36 KB and already deep here */
+				nj = fp_call_on_stack(gui_suspended, fp_cur_jar, stk + ss);
+				{ size_t u = 0; while (u < ss && (unsigned char)stk[u] == 0xA5) u++; printf("suspended GUI used %u bytes of stack\n", (unsigned)(ss - u)); }
+				{ extern void gui_arena_set(void *p, size_t n); gui_arena_set(NULL, 0); }
 				key_turn = kt;
-				if (nj) { fp_next_jar = nj; free(fsave); free(save); plat_exit(0); }   /* another game: main() resets the VM and starts it */
-				memcpy(framebuf, fsave, fn); free(fsave); free(save);
+				if (nj) { fp_next_jar = nj; if (!ar) { free(fsave); free(stk); } free(save); plat_exit(0); }   /* another game: main() resets the VM and starts it */
+				memcpy(framebuf, fsave, fn); if (!ar) { free(fsave); free(stk); } free(save);
 				pm_show();
 				pause_off += sys_timer_ms() - t0;
 				return;

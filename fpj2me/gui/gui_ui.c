@@ -131,7 +131,7 @@ void ui_popup(gd_t *g, const ui_theme *t, const char *title, const char *const *
 	int small = t->w < 200, rh = gd_font_h(t->f_body) + (small ? 6 : 9), th = gd_font_h(t->f_bold) + (small ? 6 : 10), mw = gd_text_w(t->f_bold, title), i, w, h, x, y, vis, top = 0;
 	for (i = 0; i < n; i++) { int tw = gd_text_w(t->f_body, ent[i]); if (tw > mw) mw = tw; }
 	w = mw + 36; if (w > t->w - 12) w = t->w - 12; if (w < t->w / 2) w = t->w / 2;
-	vis = (t->h - 6 - th - 8) / rh; if (vis > n) vis = n;
+	vis = (t->h - 2 * t->bar_h - 6 - th - 8) / rh; if (vis < 1) vis = 1; if (vis > n) vis = n;
 	if (n > vis) { top = sel - vis / 2; if (top < 0) top = 0; if (top > n - vis) top = n - vis; }
 	h = th + vis * rh + 8;
 	x = (t->w - w) / 2; y = (t->h - h) / 2;

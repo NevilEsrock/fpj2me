@@ -3,10 +3,28 @@
 #include <string.h>
 #include "guiutil.h"
 #include "gui_env.h"
+/* Over a paused game the big buffers come from a block of the Java heap that main.c lent (bump allocation; a block is given back only
+   when it is the last one, which is how the pop-up pictures come and go). Everything else, and all small requests, use malloc. */
+static unsigned char *ar_base; static size_t ar_size, ar_top;
+void *gui_malloc(size_t n);
+void gui_arena_set(void *p, size_t n) { ar_base = p; ar_size = n; ar_top = 0; }
+void *gui_tmp(size_t n) {          /* a big buffer that is gone again before the GUI returns (pop-up pictures) */
+	if (ar_base) {
+		size_t need = (n + 8 + 7) & ~(size_t)7;
+		if (ar_top + need <= ar_size) { unsigned char *p = ar_base + ar_top; *(size_t *)p = need; ar_top += need; return p + 8; }
+	}
+	return NULL;
+}
 void *gui_malloc(size_t n) { return genv_can_alloc(n + 24576) ? malloc(n) : NULL; }
-void *gui_calloc(size_t n, size_t m) { return genv_can_alloc(n * m + 24576) ? calloc(n, m) : NULL; }
+void *gui_calloc(size_t n, size_t m) { void *p = gui_malloc(n * m); if (p) memset(p, 0, n * m); return p; }
+void gui_free(void *p) {
+	unsigned char *c = p;
+	if (ar_base && c > ar_base && c < ar_base + ar_size) { size_t need = *(size_t *)(c - 8); if ((size_t)(c - 8 - ar_base) + need == ar_top) ar_top -= need; return; }
+	free(p);
+}
 #define malloc(n) gui_malloc(n)
 #define calloc(n, m) gui_calloc(n, m)
+#define free(p) gui_free(p)
 
 /* ---- manifest */
 static int ci_eq(const char *a, const char *b, size_t n) { for (; n; n--, a++, b++) { char x = *a, y = *b; if (x >= 'A' && x <= 'Z') x += 32; if (y >= 'A' && y <= 'Z') y += 32; if (x != y) return 0; } return 1; }

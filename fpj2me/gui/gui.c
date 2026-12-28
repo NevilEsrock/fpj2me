@@ -9,6 +9,7 @@
 #include "../../fpfm/fs.h"
 #define malloc(n) gui_malloc(n)
 #define calloc(n, m) gui_calloc(n, m)
+#define free(p) gui_free(p)
 
 enum { K_DIAL = 1, K_UP = 4, K_DOWN = 5, K_LEFT = 6, K_RIGHT = 7, K_LSOFT = 8, K_RSOFT = 9, K_OK = 0x0d, K_STAR = 0x2a, K_HASH = 0x23, KEY_LONG = 0x100 };
 
@@ -148,7 +149,7 @@ static void draw_main(void);
 /* The screen behind a pop-up is drawn once and kept as a picture, so moving in the pop-up only redraws the pop-up. */
 static uint16_t *snap_take(bg_fn bg) {
 	uint16_t *p = NULL;
-	{ if (bg) bg(); p = genv_can_alloc((size_t)W * H * 2 + 98304) ? malloc((size_t)W * H * 2) : NULL; if (p) memcpy(p, g.px, (size_t)W * H * 2); }
+	{ if (bg) bg(); p = (p = gui_tmp((size_t)W * H * 2)) ? p : (genv_can_alloc((size_t)W * H * 2 + 98304) ? malloc((size_t)W * H * 2) : NULL); if (p) memcpy(p, g.px, (size_t)W * H * 2); }
 	return p;
 }
 static void snap_show(uint16_t *p, bg_fn bg) { if (p) memcpy(g.px, p, (size_t)W * H * 2); else if (bg) bg(); else ui_clear(&g); }

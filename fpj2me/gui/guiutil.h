@@ -19,4 +19,7 @@ int res_inflate(const uint8_t *in, uint32_t inlen, uint8_t *out, uint32_t outlen
 /* allocation that fails (NULL) instead of killing the program when RAM is short (the GUI can run over a suspended game) */
 void *gui_malloc(size_t n);
 void *gui_calloc(size_t n, size_t m);
+void gui_free(void *p);
+void *gui_tmp(size_t n);
+void gui_arena_set(void *p, size_t n);   /* lend a block for the big buffers (NULL to stop) */
 #endif
