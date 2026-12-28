@@ -194,3 +194,19 @@ fp_longjmp:
 	movs	r0, r1
 	moveq	r0, #1
 	bx	lr
+
+@ const char *fp_call_on_stack(const char *(*fn)(const char *), const char *arg, void *stack_top);
+@ Runs fn(arg) on another stack (the phone's own stack is only 36 KB and is already deep when the GUI runs over a paused game).
+	.global fp_call_on_stack
+	.type fp_call_on_stack, %function
+	.p2align 2
+fp_call_on_stack:
+	stmfd	sp!, {r4, lr}
+	mov	r4, sp
+	bic	r2, r2, #7
+	mov	sp, r2
+	mov	r3, r0
+	mov	r0, r1
+	blx	r3
+	mov	sp, r4
+	ldmfd	sp!, {r4, pc}

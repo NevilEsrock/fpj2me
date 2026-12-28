@@ -17,6 +17,7 @@ static const char *fp_next_jar;   /* a game picked in the GUI while another one 
 static char fp_cur_jar[220];     /* jar of the running game (only set when started by the GUI) */
 static int fp_terminate;    /* set by Terminate / power key: really leave the program */
 static unsigned vm_jb[10];   /* setjmp buffer of main() (fp_setjmp in jz_asm.s) */
+extern const char *fp_call_on_stack(const char *(*fn)(const char *), const char *arg, void *stack_top);
 extern int fp_setjmp(unsigned *buf) __attribute__((returns_twice)); extern void fp_longjmp(unsigned *buf, int val);
 uint64_t plat_time_ms(void) {
 	static uint32_t last; static uint32_t hi;
@@ -593,7 +594,11 @@ static void pause_menu(void) {
 				for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
 				memcpy(fsave, framebuf, fn);
 				key_turn = 0;
-				nj = gui_suspended(fp_cur_jar);
+				{ size_t ss = 40960; char *stk = plat_can_alloc(ss + 8192) ? malloc(ss) : NULL;     /* the GUI gets a stack of its own: the phone's is 36 KB and already deep here */
+				  if (stk) memset(stk, 0xA5, ss);
+				  nj = stk ? fp_call_on_stack(gui_suspended, fp_cur_jar, stk + ss) : gui_suspended(fp_cur_jar);
+				  if (stk) { size_t u = 0; while (u < ss && (unsigned char)stk[u] == 0xA5) u++; u = ss - u; printf("suspended GUI used %u bytes of stack\n", (unsigned)u); }
+				  free(stk); }
 				key_turn = kt;
 				if (nj) { fp_next_jar = nj; free(fsave); free(save); plat_exit(0); }   /* another game: main() resets the VM and starts it */
 				memcpy(framebuf, fsave, fn); free(fsave); free(save);
