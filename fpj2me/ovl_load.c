@@ -16,6 +16,7 @@ extern void clean_invalidate_dcache(void); extern void invalidate_icache(void);
 #define OVL_FILE "/fpbin/fpjvm_gui.bin"
 
 struct gui_ovl_api { uint32_t magic; const char *(*run)(void); int (*keeps)(void); const char *(*suspended)(const char *); void (*arena_set)(void *, size_t); };
+extern int fp_gui_err;       /* (main.c) set when the overlay could not be loaded: main() shows the console for a moment */
 static uint8_t *ovl_blk; static const struct gui_ovl_api *ovl_api;
 
 static void ovl_free(void) { free(ovl_blk); ovl_blk = NULL; ovl_api = NULL; }
@@ -36,20 +37,20 @@ static int ovl_load(void) {
 	FILE *f; uint32_t h[8], i, exp, diff, size, bss, n_int, n_ext, n_imp, ent; uint8_t *blk; size_t tot;
 	if (ovl_api) return 1;
 	f = fopen(OVL_FILE, "rb");
-	if (!f) { printf("GUI: %s not found (it goes next to fpjvm.bin)\n", OVL_FILE); return 0; }
-	if (fread(h, 4, 8, f) != 8 || h[0] != 0x4f475046u || h[1] != 1) { printf("GUI: %s is not a GUI overlay\n", OVL_FILE); fclose(f); return 0; }
+	if (!f) { printf("GUI overlay not found:\n%s\nPut it next to fpjvm.bin\n", OVL_FILE); fp_gui_err = 1; return 0; }
+	if (fread(h, 4, 8, f) != 8 || h[0] != 0x4f475046u || h[1] != 1) { printf("GUI overlay: not a valid file\n%s\n", OVL_FILE); fp_gui_err = 1; fclose(f); return 0; }
 	size = h[2]; bss = h[3]; n_int = h[4]; n_ext = h[5]; n_imp = h[6]; ent = h[7];
-	if (n_imp != ovl_imports_n) { printf("GUI: %s is from another build of fpjvm.bin (%u/%u imports)\n", OVL_FILE, (unsigned)n_imp, ovl_imports_n); fclose(f); return 0; }
+	if (n_imp != ovl_imports_n) { printf("GUI overlay is from another build\nof fpjvm.bin (%u/%u imports).\nUse fpjvm_gui.bin from the same zip\n", (unsigned)n_imp, ovl_imports_n); fp_gui_err = 1; fclose(f); return 0; }
 	/* it was linked against this program's addresses: check them (all must be shifted by the same amount, the load difference) */
 	diff = 0;
 	for (i = 0; i < n_imp; i++) {
-		if (fread(&exp, 4, 1, f) != 1) { fclose(f); return 0; }
+		if (fread(&exp, 4, 1, f) != 1) { printf("GUI overlay is damaged:\n%s\n", OVL_FILE); fp_gui_err = 1; fclose(f); return 0; }
 		if (i == 0) diff = (uint32_t)ovl_imports[0] - exp;
-		else if ((uint32_t)ovl_imports[i] - exp != diff) { printf("GUI: %s is from another build of fpjvm.bin (symbol %u)\n", OVL_FILE, i); fclose(f); return 0; }
+		else if ((uint32_t)ovl_imports[i] - exp != diff) { printf("GUI overlay is from another build\nof fpjvm.bin (symbol %u).\nUse fpjvm_gui.bin from the same zip\n", i); fp_gui_err = 1; fclose(f); return 0; }
 	}
 	tot = (size_t)size + bss + 8;
 	blk = malloc(tot);
-	if (!blk) { printf("GUI: not enough RAM for the overlay (%u KB)\n", (unsigned)(tot >> 10)); fclose(f); return 0; }
+	if (!blk) { printf("GUI overlay: not enough RAM\n(needs %u KB)\n", (unsigned)(tot >> 10)); fp_gui_err = 1; fclose(f); return 0; }
 	{ uint8_t *img = (uint8_t *)(((uintptr_t)blk + 7) & ~(uintptr_t)7);
 	  if (fread(img, 1, size, f) != size) goto bad;
 	  memset(img + size, 0, bss);
@@ -58,10 +59,10 @@ static int ovl_load(void) {
 	  fclose(f);
 	  clean_invalidate_dcache(); invalidate_icache();                              /* the code was written as data */
 	  ovl_blk = blk; ovl_api = (const struct gui_ovl_api *)(img + ent);
-	  if (ovl_api->magic != 0x4f475046u) { printf("GUI: bad entry table\n"); ovl_free(); return 0; } }
+	  if (ovl_api->magic != 0x4f475046u) { printf("GUI overlay: bad entry table\n"); fp_gui_err = 1; ovl_free(); return 0; } }
 	return 1;
 bad:
-	printf("GUI: %s is damaged\n", OVL_FILE); fclose(f); free(blk); return 0;
+	printf("GUI overlay is damaged:\n%s\n", OVL_FILE); fp_gui_err = 1; fclose(f); free(blk); return 0;
 }
 
 const char *gui_run(void) {

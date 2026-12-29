@@ -474,6 +474,7 @@ static void con_toggle(void) {
  * Dial + Power while a game runs: the game stops (this function does not return until Resume) and a small menu
  * is drawn over the picture. Only a few KB of code, no GUI is loaded. The pixels under the menu are kept in a
  * small buffer and put back afterwards. */
+int fp_gui_err;             /* the GUI overlay could not be loaded (see ovl_load.c) */
 int fp_gui_mode;            /* 1 when started with -gui: Exit to Menu works */
 int fp_gui_retained;        /* 1 when the GUI is kept in RAM: Suspend works */
 int fp_exit_to_gui;         /* set by Exit to Menu, read by the caller of the VM */
@@ -937,7 +938,10 @@ static int fpjvm_main(int argc, char **argv) {
 		fp_loop = 1;
 		if (fp_next_jar) { jar = fp_next_jar; fp_next_jar = NULL; }   /* chosen over a suspended game: the GUI is still in RAM */
 		else { printf("T6 gui_run\n"); fflush(stdout); jar = gui_run(); }
-		if (!jar) return 0;
+		if (!jar) {
+			if (fp_gui_err) { fflush(stdout); if (!con_view) con_toggle(); sys_wait_ms(2500); }     /* the overlay could not be loaded: leave its message on screen for a moment */
+			return 0;
+		}
 		fp_gui_mode = 1; fp_gui_retained = gui_keeps(); set_str(fp_cur_jar, sizeof fp_cur_jar, jar);
 		cfg_load(cfgpath);      /* the GUI may have changed fpjvm.cfg */
 		for (int q = 0; q < nov; q++) cfg_apply(ov_k[q], ov_v[q]);
