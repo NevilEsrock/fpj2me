@@ -26,6 +26,8 @@ OVL_BUILTINS ?= ../toolchain/libbuiltins.a
 LLD ?= ld.lld
 # the GUI is compiled without LTO and with long calls (every call goes through an address word, so the code can be placed anywhere)
 OVL_CFLAGS = $(filter-out -flto,$(CFLAGS)) $(APP_CFLAGS) -fno-lto -mlong-calls
+# drawing code in ARM mode, optimised for speed (the GUI is loaded into RAM only when used, so its size matters little)
+$(OVL_SRCS:%=$(OBJDIR)/ovl/%.o): OVL_CFLAGS := $(filter-out -mthumb -Oz,$(OVL_CFLAGS)) -marm -O2
 $(OBJDIR)/ovl/%.o: gui/%.c
 	mkdir -p $(OBJDIR)/ovl
 	$(CC) $(OVL_CFLAGS) -MMD -MP -MF $(@:.o=.d) $< -c -o $@

@@ -488,10 +488,11 @@ static void pm_xy(int lx, int ly, int *px, int *py) {      /* picture position -
 	default: *px = lx; *py = ly;
 	}
 }
+static int pm_clx0 = -1, pm_clx1 = 1 << 30;      /* horizontal clip (picture columns) for text that scrolls sideways */
 static void pm_fill(int x, int y, int w, int h, uint16_t c) {
 	for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
 		int px, py, lx = x + i, ly = y + j;
-		if (lx < 0 || ly < 0 || lx >= pm_lw || ly >= pm_lh) continue;
+		if (lx < pm_clx0 || lx > pm_clx1 || ly < 0 || ly < 0 || lx >= pm_lw || ly >= pm_lh) continue;
 		pm_xy(lx, ly, &px, &py); framebuf[py * lcd_w + px] = c;
 	}
 }
@@ -541,11 +542,13 @@ static void pm_stats(int bx, int by, int bw, int bh) {
 		if (top > n - per) top = n - per; if (top < 0) top = 0;
 		if (xo > cwid - vis) xo = cwid - vis; if (xo < 0) xo = 0;
 		pm_box(bx, by, bw, bh, "System stats");
+		pm_clx0 = bx + 7; pm_clx1 = bx + bw - 8;
 		for (i = 0; i < per && top + i < n; i++) {
 			int ty = by + hdr + i * lh + pm_f->ascent;
 			pm_text(bx + 7 - xo, ty, lab[top + i], dim);
 			pm_text(bx + 7 - xo + cwid - pm_tw(val[top + i]), ty, val[top + i], 0xffff);
 		}
+		pm_clx0 = -1; pm_clx1 = 1 << 30;
 		pm_fill(bx, by + hdr, 6, bh - hdr, bg); pm_fill(bx + bw - 6, by + hdr, 6, bh - hdr, bg);     /* the box edge hides what scrolled out */
 		pm_fill(bx, by + hdr, 1, bh - hdr, fr); pm_fill(bx + bw - 1, by + hdr, 1, bh - hdr, fr); pm_fill(bx, by + bh - 1, bw, 1, fr);
 		pm_fill(bx + 1, by + bh - ftr, bw - 2, ftr - 1, bg);
@@ -646,7 +649,7 @@ static void pause_menu(void) {
 				pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + lh, "the whole program.", 0xffff);
 				pm_text(bx + 8, by + bh - pm_f->height - 2 + pm_f->ascent - 2, "OK: yes   other: no", PM_RGB(150, 170, 200));
 				pm_show();
-				if ((key_remap(pm_wait_key() & 0x7fff)) == 0x0d) { free(save); fp_terminate = 1; plat_exit(0); }
+				{ int k = key_remap(pm_wait_key() & 0x7fff); if (k == 0x0d || k == '5') { free(save); fp_terminate = 1; plat_exit(0); } }
 			}
 			if (sel == 4 && fp_gui_mode) { fp_exit_to_gui = 1; free(save); plat_exit(0); }   /* back to the GUI: main() resets the VM */
 		}

@@ -4,10 +4,13 @@
 
 #define C565(c) ((uint16_t)((((c) >> 19) & 31) << 11 | (((c) >> 10) & 63) << 5 | (((c) >> 3) & 31)))
 static inline uint32_t from565(uint16_t p) { uint32_t r = p >> 11, gg = (p >> 5) & 63, b = p & 31; return (r << 3 | r >> 2) << 16 | (gg << 2 | gg >> 4) << 8 | (b << 3 | b >> 2); }
+/* x / 255 for 0 <= x <= 65025 without a division (the ARM9 has no divide instruction); exact for the whole range */
+#define DIV255(x) (((x) + 1 + ((x) >> 8)) >> 8)
 uint32_t gd_mix(uint32_t a, uint32_t b, int t) {
-	uint32_t r = (((a >> 16) & 255) * (255 - t) + ((b >> 16) & 255) * t) / 255;
-	uint32_t g = (((a >> 8) & 255) * (255 - t) + ((b >> 8) & 255) * t) / 255;
-	uint32_t bl = ((a & 255) * (255 - t) + (b & 255) * t) / 255;
+	uint32_t r = ((a >> 16) & 255) * (255 - t) + ((b >> 16) & 255) * t;
+	uint32_t g = ((a >> 8) & 255) * (255 - t) + ((b >> 8) & 255) * t;
+	uint32_t bl = (a & 255) * (255 - t) + (b & 255) * t;
+	r = DIV255(r); g = DIV255(g); bl = DIV255(bl);
 	return r << 16 | g << 8 | bl;
 }
 void gd_init(gd_t *g, uint16_t *px, int w, int h) { g->px = px; g->w = w; g->h = h; gd_unclip(g); }
@@ -49,7 +52,7 @@ static void rr(gd_t *g, int x, int y, int w, int h, int r, uint32_t c, int alpha
 				int dx = -1, dy = -1;
 				if (i < r) dx = r - i; else if (i >= w - r) dx = i - (w - r) + 1;
 				if (j < r) dy = r - j; else if (j >= h - r) dy = j - (h - r) + 1;
-				if (dx >= 0 && dy >= 0) a = a * corner_cov(dx * 2 - 1, dy * 2 - 1, r) / 255;
+				if (dx >= 0 && dy >= 0) { unsigned v = (unsigned)a * corner_cov(dx * 2 - 1, dy * 2 - 1, r); a = DIV255(v); }
 			}
 			blend(g, lx, ly, c, a);
 		}
@@ -103,12 +106,16 @@ int gd_text(gd_t *g, int font, int x, int y, const char *s, uint32_t col) {
 		unsigned ch = nextch(&s);
 		if (ch < 32 || ch > 255) ch = '?';
 		ch -= 32;
-		if (x + cw > g->cx0 && x < g->cx1)
+		if (x + cw > g->cx0 && x < g->cx1) {
+			uint16_t v = C565(col); int c0 = x < g->cx0 ? g->cx0 - x : 0, c1 = x + cw > g->cx1 ? g->cx1 - x : cw;
 			for (int r = 0; r < ch_h; r++) {
 				unsigned row = d ? d[ch * ch_h + r] : (unsigned)font8x16[ch][r] << 8;
-				if (!row) continue;
-				for (int c = 0; c < cw; c++) if (row & (0x8000u >> c)) put(g, x + c, y + r, col);
+				uint16_t *p;
+				if (!row || y + r < g->cy0 || y + r >= g->cy1) continue;
+				p = g->px + (y + r) * g->w + x;
+				for (int c = c0; c < c1; c++) if (row & (0x8000u >> c)) p[c] = v;
 			}
+		}
 		x += cw;
 	}
 	return x - x0;
@@ -128,16 +135,20 @@ int gd_text_c(gd_t *g, int font, int cx, int y, int maxw, const char *s, uint32_
 }
 /* ---- image */
 void gd_image(gd_t *g, int x, int y, int w, int h, const uint16_t *src, const uint8_t *alpha, int sw, int sh) {
-	int r = w / 6;
+	int r = w / 6; short sxt[256]; int ok = w <= 256;
 	if (w <= 0 || h <= 0) return;
+	if (ok) { int q = 0, rem = 0; for (int i = 0; i < w; i++) { sxt[i] = (short)q; rem += sw; while (rem >= w) { rem -= w; q++; } } }
 	for (int j = 0; j < h; j++) {
-		int sy = j * sh / h;
+		int sy = j * sh / h, ly = y + j;
+		if (ly < g->cy0 || ly >= g->cy1) continue;
 		for (int i = 0; i < w; i++) {
-			int sx = i * sw / w, a = alpha ? alpha[sy * sw + sx] : 255, dx = -1, dy = -1;
+			int sx = ok ? sxt[i] : i * sw / w, a = alpha ? alpha[sy * sw + sx] : 255, dx = -1, dy = -1;
+			if (x + i < g->cx0 || x + i >= g->cx1) continue;
 			if (r) { if (i < r) dx = r - i; else if (i >= w - r) dx = i - (w - r) + 1;
 			         if (j < r) dy = r - j; else if (j >= h - r) dy = j - (h - r) + 1; }
-			if (dx >= 0 && dy >= 0) a = a * corner_cov(dx * 2 - 1, dy * 2 - 1, r) / 255;
-			blend(g, x + i, y + j, from565(src[sy * sw + sx]), a);
+			if (dx >= 0 && dy >= 0) { unsigned v = (unsigned)a * corner_cov(dx * 2 - 1, dy * 2 - 1, r); a = DIV255(v); }
+			if (a >= 255) g->px[ly * g->w + x + i] = src[sy * sw + sx];      /* from565 + C565 round trip is the identity */
+			else blend(g, x + i, ly, from565(src[sy * sw + sx]), a);
 		}
 	}
 }
