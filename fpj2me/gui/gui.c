@@ -106,18 +106,18 @@ static int get_key(void) {
 	for (;;) {
 		int key, down; uint32_t now = genv_ms();
 		if (genv_event(&key, &down)) {
-			key = remap(key & 0x7fff); last_in = now; ui_marq_t0 = ui_marq_now = now; ui_marq_need = 0;
+			key = remap(key & 0x7fff); last_in = now;     /* (the marquee is restarted only where a key is returned, so that ignored events such as releases leave it running) */
 			if (down) {
 				if (key == K_OK || (symkeys && (key == '1' || key == K_STAR))) { if (!lk) { lk = key; lks = 1; lk_t = now; } held = 0; }
 				else if (key == held) { /* the same key again without a release: not a new press */ }
-				else { held = key; repeating = 0; next_rep = now + 380; fresh = 1; return key; }
+				else { held = key; repeating = 0; next_rep = now + 380; fresh = 1; ui_marq_t0 = ui_marq_now = now; ui_marq_need = 0; return key; }
 			} else {
-				if (lk && key == lk) { int w = lks; lk = 0; lks = 0; if (w == 1) return key; continue; }   /* released: a short press, unless the long press was already returned */
+				if (lk && key == lk) { int w = lks; lk = 0; lks = 0; if (w == 1) { ui_marq_t0 = ui_marq_now = now; ui_marq_need = 0; return key; } continue; }   /* released: a short press, unless the long press was already returned */
 				if (key == held) held = 0;
 			}
 			continue;
 		}
-		if (lk && lks == 1 && now - lk_t >= (lk == K_OK ? 500u : 600u)) { lks = 2; return lk | KEY_LONG; }
+		if (lk && lks == 1 && now - lk_t >= (lk == K_OK ? 500u : 600u)) { lks = 2; ui_marq_t0 = ui_marq_now = now; ui_marq_need = 0; return lk | KEY_LONG; }
 		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 20; repeating = 1; ui_marq_t0 = ui_marq_now = now; ui_marq_need = 0; return held; }
 		if (ui_marq_need && ui_marq_speed && now - tick_t >= 70) { tick_t = now; ui_marq_now = now; ui_marq_need = 0; return 0; }    /* marquee: redraw */
 		if (idle_fn && !held && !lk && now - last_in >= 60 && idle_fn()) return 0;
