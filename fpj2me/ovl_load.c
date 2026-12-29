@@ -6,6 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* names for the main program's division routines, used by the overlay's stubs (gui/ovl_entry.c) */
+__asm__(".global ovl_uidiv\n.set ovl_uidiv, __aeabi_uidiv\n.global ovl_uidivmod\n.set ovl_uidivmod, __aeabi_uidivmod\n"
+        ".global ovl_idiv\n.set ovl_idiv, __aeabi_idiv\n.global ovl_idivmod\n.set ovl_idivmod, __aeabi_idivmod\n");
 extern const struct ovl_tab_s { unsigned n, noff; const void *a[]; } ovl_tab;
 #define ovl_imports (ovl_tab.a)
 #define ovl_imports_n (ovl_tab.n)       /* generated: main-program symbols the overlay uses */
