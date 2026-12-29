@@ -939,7 +939,7 @@ static int fpjvm_main(int argc, char **argv) {
 		if (fp_next_jar) { jar = fp_next_jar; fp_next_jar = NULL; }   /* chosen over a suspended game: the GUI is still in RAM */
 		else { printf("T6 gui_run\n"); fflush(stdout); jar = gui_run(); }
 		if (!jar) {
-			if (fp_gui_err) { fflush(stdout); con_gfx = 0; if (con_view) con_toggle(); con_draw(); sys_wait_ms(2500); }     /* the overlay could not be loaded: leave its message on screen for a moment */
+			if (fp_gui_err) { extern char fp_gui_errmsg[]; printf("%s", fp_gui_errmsg); con_gfx = 0; if (con_view) con_toggle(); con_draw(); sys_wait_ms(2500); }     /* the overlay could not be loaded: leave its message on screen for a moment */
 			return 0;
 		}
 		fp_gui_mode = 1; fp_gui_retained = gui_keeps(); set_str(fp_cur_jar, sizeof fp_cur_jar, jar);

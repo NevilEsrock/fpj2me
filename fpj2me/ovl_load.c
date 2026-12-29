@@ -16,7 +16,11 @@ extern void clean_invalidate_dcache(void); extern void invalidate_icache(void);
 #define OVL_FILE "/fpbin/fpjvm_gui.bin"
 
 struct gui_ovl_api { uint32_t magic; const char *(*run)(void); int (*keeps)(void); const char *(*suspended)(const char *); void (*arena_set)(void *, size_t); };
-extern int fp_gui_err;       /* (main.c) set when the overlay could not be loaded: main() shows the console for a moment */
+#include <stdarg.h>
+extern int fp_gui_err; char fp_gui_errmsg[160];   /* the message; main() prints it (on the SD build libc's printf goes nowhere, only main.c's goes to the console) */
+static int ovl_err(const char *fmt, ...) { va_list ap; int n; va_start(ap, fmt); n = vsnprintf(fp_gui_errmsg, sizeof fp_gui_errmsg, fmt, ap); va_end(ap); return n; }
+#define printf ovl_err
+       /* (main.c) set when the overlay could not be loaded: main() shows the console for a moment */
 static uint8_t *ovl_blk; static const struct gui_ovl_api *ovl_api;
 
 static void ovl_free(void) { free(ovl_blk); ovl_blk = NULL; ovl_api = NULL; }
