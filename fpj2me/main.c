@@ -527,22 +527,37 @@ static void pm_box(int x, int y, int w, int h, const char *title) {
 }
 extern size_t heap_free_bytes(void), heap_total_bytes(void);
 static size_t largest_block(void);
+int genv_stats(char l[][48], int max);
+/* the same statistics as the GUI's page, in the pause box: Up/Down (2/8) scroll a line, Left/Right (4/6 turned the same way) scroll sideways, any other key goes back */
 static void pm_stats(int bx, int by, int bw, int bh) {
-	char b[48]; int lh = pm_f->height + 3, y = by + pm_f->height + 8, i = 0;
-	pm_box(bx, by, bw, bh, "System stats");
-	snprintf(b, sizeof b, "Heap free %u of %u KB", (unsigned)(heap_free_bytes() >> 10), (unsigned)(heap_total_bytes() >> 10));
-	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
-	snprintf(b, sizeof b, "Free RAM (block) %u KB", (unsigned)(largest_block() >> 10));
-	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
-	snprintf(b, sizeof b, "Running %u s", (unsigned)(plat_time_ms() / 1000));
-	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
-	snprintf(b, sizeof b, "LCD %ux%u, game %dx%d", lcd_w, lcd_h, gfx_midlet_w, gfx_midlet_h);
-	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
-	snprintf(b, sizeof b, "Turn %d, keys %d", ((4 - pm_rot) & 3) * 90, key_turn * 90);
-	pm_text(bx + 6, y + pm_f->ascent + lh * i++, b, 0xffff);
-	pm_text(bx + 6, by + bh - pm_f->height - 1 + pm_f->ascent - 2, "Any key: back", PM_RGB(150, 170, 200));
-	pm_show();
-	pm_wait_key();
+	char l[28][48]; const char *lab[28], *val[28]; int n, i, top = 0, xo = 0, lh = pm_f->height + 3, hdr = pm_f->height + 6, ftr = pm_f->height + 6, key;
+	const uint16_t bg = PM_RGB(18, 24, 36), dim = PM_RGB(150, 170, 200), fr = PM_RGB(90, 106, 133);
+	for (;;) {
+		int per = (bh - hdr - ftr) / lh, vis = bw - 14, cwid, w;
+		n = genv_stats(l, 28);
+		for (i = 0; i < n; i++) { char *c = strchr(l[i], ':'); if (c) { *c = 0; lab[i] = l[i]; val[i] = c + 1 + (c[1] == ' '); } else { lab[i] = l[i]; val[i] = ""; } }
+		cwid = vis; for (i = 0; i < n; i++) { w = pm_tw(lab[i]) + pm_tw(val[i]) + 2 * pm_tw("W"); if (w > cwid) cwid = w; }
+		if (per < 1) per = 1;
+		if (top > n - per) top = n - per; if (top < 0) top = 0;
+		if (xo > cwid - vis) xo = cwid - vis; if (xo < 0) xo = 0;
+		pm_box(bx, by, bw, bh, "System stats");
+		for (i = 0; i < per && top + i < n; i++) {
+			int ty = by + hdr + i * lh + pm_f->ascent;
+			pm_text(bx + 7 - xo, ty, lab[top + i], dim);
+			pm_text(bx + 7 - xo + cwid - pm_tw(val[top + i]), ty, val[top + i], 0xffff);
+		}
+		pm_fill(bx, by + hdr, 6, bh - hdr, bg); pm_fill(bx + bw - 6, by + hdr, 6, bh - hdr, bg);     /* the box edge hides what scrolled out */
+		pm_fill(bx, by + hdr, 1, bh - hdr, fr); pm_fill(bx + bw - 1, by + hdr, 1, bh - hdr, fr); pm_fill(bx, by + bh - 1, bw, 1, fr);
+		pm_fill(bx + 1, by + bh - ftr, bw - 2, ftr - 1, bg);
+		if (n > per) { int th = (bh - hdr - ftr) * per / n, ty = by + hdr + (bh - hdr - ftr - th) * top / (n - per); if (th < 4) th = 4; pm_fill(bx + bw - 4, ty, 2, th, fr); }
+		if (cwid > vis) { int tl = vis * vis / cwid, tx = bx + 7 + (vis - tl) * xo / (cwid - vis); if (tl < 6) tl = 6; pm_fill(bx + 7, by + bh - ftr + 1, vis, 1, bg); pm_fill(tx, by + bh - ftr, tl, 2, fr); }
+		pm_text(bx + 7, by + bh - pm_f->height + pm_f->ascent - 3, "Arrows: scroll  other: back", dim);
+		pm_show();
+		key = key_remap(pm_wait_key() & 0x7fff);
+		if (key == 0x05 || key == '8') top++; else if (key == 0x04 || key == '2') top--;
+		else if (key == 0x07 || key == '6') xo += pm_tw("W") * 2; else if (key == 0x06 || key == '4') xo -= pm_tw("W") * 2;
+		else return;
+	}
 }
 static void pause_menu(void) {
 	static const char *const names[6] = { "Resume", "Suspend", "Console log", "System stats", "Exit to Menu", "Terminate" };
@@ -563,10 +578,9 @@ static void pause_menu(void) {
 	{ int ax, ay, bx2, by2; pm_xy(bx, by, &ax, &ay); pm_xy(bx + bw - 1, by + bh - 1, &bx2, &by2);
 	  px0 = ax < bx2 ? ax : bx2; px1 = ax < bx2 ? bx2 : ax; py0 = ay < by2 ? ay : by2; py1 = ay < by2 ? by2 : ay; }
 	sn = (size_t)(px1 - px0 + 1) * (size_t)(py1 - py0 + 1) * 2;
-	if (!plat_can_alloc(sn + 4096)) { printf("pause menu: not enough memory\n"); return; }
-	save = malloc(sn);
-	if (!save) return;
-	for (y = py0; y <= py1; y++) memcpy(save + (size_t)(y - py0) * (px1 - px0 + 1), framebuf + y * lcd_w + px0, (size_t)(px1 - px0 + 1) * 2);
+	/* too little RAM to keep the pixels under the box: the menu still opens (the game repaints what is under it when it carries on) */
+	if (plat_can_alloc(sn + 4096)) save = malloc(sn); else printf("pause menu: no memory to keep the picture\n");
+	if (save) for (y = py0; y <= py1; y++) memcpy(save + (size_t)(y - py0) * (px1 - px0 + 1), framebuf + y * lcd_w + px0, (size_t)(px1 - px0 + 1) * 2);
 	t0 = sys_timer_ms();
 	for (;;) {
 		int key, k;
@@ -611,7 +625,7 @@ static void pause_menu(void) {
 					  pm_text(bx + 8, by + pm_f->height + 12 + pm_f->ascent + 2 * lh, "(reserve_kb, or swap = 1)", 0xffff); }
 					pm_show(); pm_wait_key(); continue;
 				}
-				for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
+				if (save) for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
 				memcpy(fsave, framebuf, fn);
 				key_turn = 0;
 				memset(stk, 0xA5, ss);     /* the GUI gets a stack of its own: the phone's is 36 KB and already deep here */
@@ -620,7 +634,7 @@ static void pause_menu(void) {
 				{ extern void gui_arena_set(void *p, size_t n); gui_arena_set(NULL, 0); }
 				key_turn = kt;
 				if (nj) { fp_next_jar = nj; if (!ar) { free(fsave); free(stk); } free(save); plat_exit(0); }   /* another game: main() resets the VM and starts it */
-				memcpy(framebuf, fsave, fn); if (!ar) { free(fsave); free(stk); } free(save);
+				memcpy(framebuf, fsave, fn); if (!ar) { free(fsave); free(stk); }
 				pm_show();
 				pause_off += sys_timer_ms() - t0;
 				return;
@@ -637,7 +651,7 @@ static void pause_menu(void) {
 			if (sel == 4 && fp_gui_mode) { fp_exit_to_gui = 1; free(save); plat_exit(0); }   /* back to the GUI: main() resets the VM */
 		}
 	}
-	for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
+	if (save) for (y = py0; y <= py1; y++) memcpy(framebuf + y * lcd_w + px0, save + (size_t)(y - py0) * (px1 - px0 + 1), (size_t)(px1 - px0 + 1) * 2);
 	free(save);
 	pm_show();
 	pause_off += sys_timer_ms() - t0;
@@ -841,6 +855,7 @@ int genv_stats(char l[][48], int max) {
 	L("RAM free: %u K", (unsigned)(fr >> 10));
 	L("Largest block: %u K", (unsigned)(big >> 10));
 	L("Java heap: %u of %u K free", (unsigned)(heap_free_bytes() >> 10), (unsigned)(heap_total_bytes() >> 10));
+	{ extern size_t mem_meta_used(void), mem_meta_total(void); L("Metadata: %u of %u K", (unsigned)(mem_meta_used() >> 10), (unsigned)(mem_meta_total() >> 10)); }
 	L("Reserve: %d K", cfg.reserve_kb);
 	L("Swap: %s", swap_on ? "on" : "off");
 	if (swap_on) L("Swap limit: %u K", (unsigned)(swap_cap >> 10));

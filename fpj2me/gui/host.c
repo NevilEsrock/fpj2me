@@ -37,7 +37,7 @@ const char *genv_cfg_path(void) { return cfg; }
 static void fold(const char *jar, char *folder) { const char *b = strrchr(jar, '/'); char *d; snprintf(folder, 72, "%s", b ? b + 1 : jar); if ((d = strrchr(folder, '.'))) *d = 0; }
 void genv_folder_of(const char *jar, char *dir, size_t dn, char *folder) { char f[72]; fold(jar, f); snprintf(dir, dn, "%s%s", dd, f); if (folder) strcpy(folder, f); }
 void genv_full_path(const char *jar, char *out, size_t n) { snprintf(out, n, "%s", jar); }
-int genv_stats(char l[][48], int max) { int i; for (i = 0; i < 18 && i < max; i++) snprintf(l[i], 48, "Stat %d: %d K", i, 1000 + i * 37); return i; }
+int genv_stats(char l[][48], int max) { int i; for (i = 0; i < 18 && i < max; i++) snprintf(l[i], 48, i == 3 ? "A rather long statistic name: %d K of 99999 K" : "Stat %d: %d K", i, 1000 + i * 37); return i; }
 int res_inflate(const uint8_t *in, uint32_t il, uint8_t *out, uint32_t ol) { z_stream z = {0}; inflateInit2(&z, -15); z.next_in = (void *)in; z.avail_in = il; z.next_out = out; z.avail_out = ol; int r = inflate(&z, Z_FINISH); inflateEnd(&z); return r == Z_STREAM_END ? 0 : -1; }
 uint8_t *res_jar_read(const char *path, const char *name, uint32_t *len) { char c[600]; FILE *p; uint8_t *b = malloc(300000); snprintf(c, sizeof c, "unzip -p '%s' '%s' 2>/dev/null", path, name); p = popen(c, "r"); *len = fread(b, 1, 300000, p); pclose(p); if (!*len) { free(b); return NULL; } return b; }
 int main(void) { const char *j = gui_run(); printf("result: %s\n", j ? j : "(null)"); return 0; }

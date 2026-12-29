@@ -100,8 +100,9 @@ static int (*idle_fn)(void);     /* set while the main screen waits for a key: l
 static int symkeys;      /* text entry: 1 and * act on release so that a long press can open the symbol grid */
 static int get_key(void) {
 	static int held, lk, lks, repeating; static uint32_t next_rep, lk_t, last_in;
-	static uint32_t tick_t;
-	if (held && !repeating) next_rep = genv_ms() + 350;    /* the delay before repeating counts from after the redraw */
+	static uint32_t tick_t; static int fresh;
+	if (held && fresh && !repeating) next_rep = genv_ms() + 350;     /* the first delay counts from after the redraw (not after a marquee tick) */
+	fresh = 0;    /* the delay before repeating counts from after the redraw */
 	for (;;) {
 		int key, down; uint32_t now = genv_ms();
 		if (genv_event(&key, &down)) {
@@ -109,7 +110,7 @@ static int get_key(void) {
 			if (down) {
 				if (key == K_OK || (symkeys && (key == '1' || key == K_STAR))) { if (!lk) { lk = key; lks = 1; lk_t = now; } held = 0; }
 				else if (key == held) { /* the same key again without a release: not a new press */ }
-				else { held = key; repeating = 0; next_rep = now + 380; return key; }
+				else { held = key; repeating = 0; next_rep = now + 380; fresh = 1; return key; }
 			} else {
 				if (lk && key == lk) { int w = lks; lk = 0; lks = 0; if (w == 1) return key; continue; }   /* released: a short press, unless the long press was already returned */
 				if (key == held) held = 0;
@@ -117,7 +118,7 @@ static int get_key(void) {
 			continue;
 		}
 		if (lk && lks == 1 && now - lk_t >= (lk == K_OK ? 500u : 600u)) { lks = 2; return lk | KEY_LONG; }
-		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 20; repeating = 1; return held; }
+		if (held >= K_UP && held <= K_RIGHT && now >= next_rep) { next_rep = now + 20; repeating = 1; ui_marq_t0 = ui_marq_now = now; ui_marq_need = 0; return held; }
 		if (ui_marq_need && ui_marq_speed && now - tick_t >= 70) { tick_t = now; ui_marq_now = now; ui_marq_need = 0; return 0; }    /* marquee: redraw */
 		if (idle_fn && !held && !lk && now - last_in >= 60 && idle_fn()) return 0;
 		genv_sleep(8);
@@ -552,17 +553,19 @@ static int opts_screen(const char *title, int gui_part) {
 	}
 }
 static void stats_page(void) {
-	char ln[24][48]; ui_row rows[24]; char lab[24][24], val[24][32]; int n, i, top = 0, per, k;
+	char ln[28][48]; ui_row rows[28]; char lab[28][24], val[28][32]; int n, i, top = 0, xo = 0, per, k, cwid, vis, step;
 	for (;;) {
-		n = genv_stats(ln, 24);      /* read again on every redraw: the CPU load and the free RAM change */
+		n = genv_stats(ln, 28);      /* read again on every redraw: the CPU load and the free RAM change */
 		for (i = 0; i < n; i++) { char *c = strchr(ln[i], ':'); if (c) { *c = 0; snprintf(lab[i], 24, "%s", ln[i]); snprintf(val[i], 32, "%s", c + 1 + (c[1] == ' ')); } else { snprintf(lab[i], 24, "%s", ln[i]); val[i][0] = 0; } rows[i].label = lab[i]; rows[i].value = val[i]; rows[i].kind = 0; }
-		per = ui_stats_per(&th);
+		per = ui_stats_per(&th); cwid = ui_stats_width(&th, rows, n); vis = W - th.pad * 2 - 6; step = gd_text_w(th.f_body, "W") * 3;
 		if (top > n - per) top = n - per; if (top < 0) top = 0;
-		ui_clear(&g); ui_header(&g, &th, "System stats", NULL); ui_stats(&g, &th, rows, n, top); ui_softbar(&g, &th, "Refresh", NULL, "Back"); present();
+		if (xo > cwid - vis) xo = cwid - vis; if (xo < 0) xo = 0;
+		ui_clear(&g); ui_header(&g, &th, "System stats", NULL); ui_stats(&g, &th, rows, n, top, xo); ui_softbar(&g, &th, "Refresh", NULL, "Back"); present();
 		k = get_key();
 		if (k == K_RSOFT) return;
 		if (k == K_DOWN) top++; else if (k == K_UP) top--;
-		else if (k == K_RIGHT) top += per - 1; else if (k == K_LEFT) top -= per - 1;
+		else if (k == K_RIGHT) xo += step; else if (k == K_LEFT) xo -= step;
+		else if (k == '8') top += per - 1; else if (k == '2') top -= per - 1;       /* 2 / 8: a page up / down */
 	}
 }
 
@@ -786,5 +789,6 @@ const char *gui_suspended(const char *jar) {
 	if (!susp_name[0]) strcpy(susp_name, "game");
 	r = gui_loop(1);
 	susp_name[0] = 0;
+	free_icons(); icon_count = 0;     /* what the GUI took from the paused game's reserve goes back before it carries on */
 	return r;
 }

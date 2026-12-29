@@ -15,7 +15,7 @@ void ui_theme_init(ui_theme *t, int w, int h, int row_h, int fstep) {
 	t->w = w; t->h = h; t->pad = big ? 8 : 5;
 	t->f_body = t->f_bold = t->f_title = st; t->f_small = st > 0 ? st - 1 : 0;
 	t->hdr_h = gd_font_h(t->f_title) + (big ? 12 : 8);
-	t->bar_h = gd_font_h(t->f_small) + (big ? 12 : 8);
+	t->bar_h = gd_font_h(t->f_body) + (big ? 12 : 8);
 	auto_h = big ? 46 : 30;
 	{ int need = gd_font_h(t->f_bold) + gd_font_h(t->f_small) + (big ? 16 : 10); if (need > auto_h) auto_h = need; }
 	t->row_h = row_h > 0 ? row_h : auto_h;
@@ -37,21 +37,27 @@ int gd_text_m(gd_t *g, int font, int x, int y, int maxw, const char *s, uint32_t
 	g->cx0 = sx0; g->cy0 = sy0; g->cx1 = sx1; g->cy1 = sy1;
 	return maxw;
 }
+/* centred; scrolls when on and wider than maxw */
+int gd_text_mc(gd_t *g, int font, int cx, int y, int maxw, const char *s, uint32_t c, int on) {
+	int w = gd_text_w(font, s);
+	if (w <= maxw) return gd_text(g, font, cx - w / 2, y, s, c);
+	return gd_text_m(g, font, cx - maxw / 2, y, maxw, s, c, on);
+}
 void ui_clear(gd_t *g) { gd_unclip(g); gd_rect(g, 0, 0, g->w, g->h, UI_BG); }
 void ui_header(gd_t *g, const ui_theme *t, const char *title, const char *right) {
 	int ty = (t->hdr_h - gd_font_h(t->f_title)) / 2;
 	gd_vgrad(g, 0, 0, t->w, t->hdr_h, ui_p->hdr0, ui_p->hdr1);
 	gd_rect(g, 0, t->hdr_h - 1, t->w, 1, ui_p->hdr1);
-	if (right) { int rw = gd_text_w(t->f_small, right); gd_text(g, t->f_small, t->w - rw - t->pad, (t->hdr_h - gd_font_h(t->f_small)) / 2, right, ui_p->hdr_dim); gd_text_fit(g, t->f_title, t->pad, ty, t->w - rw - t->pad * 3, title, ui_p->hdr_txt); }
-	else gd_text_fit(g, t->f_title, t->pad, ty, t->w - t->pad * 2, title, ui_p->hdr_txt);
+	if (right) { int rw = gd_text_w(t->f_small, right); gd_text(g, t->f_small, t->w - rw - t->pad, (t->hdr_h - gd_font_h(t->f_small)) / 2, right, ui_p->hdr_dim); gd_text_m(g, t->f_title, t->pad, ty, t->w - rw - t->pad * 3, title, ui_p->hdr_txt, 1); }
+	else gd_text_m(g, t->f_title, t->pad, ty, t->w - t->pad * 2, title, ui_p->hdr_txt, 1);
 }
 void ui_softbar(gd_t *g, const ui_theme *t, const char *l, const char *c, const char *r) {
-	int y = t->h - t->bar_h, ty = y + (t->bar_h - gd_font_h(t->f_small)) / 2 + 0, cw = t->w / 3;
+	int y = t->h - t->bar_h, ty = y + (t->bar_h - gd_font_h(t->f_body)) / 2 + 0, cw = c ? t->w / 3 : t->w / 2 - t->pad;
 	gd_vgrad(g, 0, y, t->w, t->bar_h, ui_p->bar0, ui_p->bar1);
 	gd_rect(g, 0, y, t->w, 1, UI_LINE);
-	if (l) gd_text_fit(g, t->f_small, t->pad, ty, cw, l, ui_p->bar_txt);
-	if (c) gd_text_c(g, t->f_small, t->w / 2, ty, cw, c, ui_p->bar_acc);
-	if (r) { int rw = gd_text_w(t->f_small, r); if (rw > cw) rw = cw; gd_text_fit(g, t->f_small, t->w - t->pad - rw, ty, cw, r, ui_p->bar_txt); }
+	if (l) gd_text_fit(g, t->f_body, t->pad, ty, cw, l, ui_p->bar_txt);
+	if (c) gd_text_c(g, t->f_body, t->w / 2, ty, cw, c, ui_p->bar_acc);
+	if (r) { int rw = gd_text_w(t->f_body, r); if (rw > cw) rw = cw; gd_text_fit(g, t->f_body, t->w - t->pad - rw, ty, cw, r, ui_p->bar_txt); }
 }
 static int view_h(const ui_theme *t) { return t->h - t->hdr_h - t->bar_h; }
 static void scrollbar(gd_t *g, const ui_theme *t, int n, int per, int top) {
@@ -118,7 +124,7 @@ void ui_grid(gd_t *g, const ui_theme *t, const ui_item *it, int n, int sel, int 
 		gd_rrect(g, cx + 2, cy + 1, cw - 4, ch - 3, 8, on ? UI_ACC : UI_CARD);
 		gd_rframe(g, cx + 2, cy + 1, cw - 4, ch - 3, 8, on ? ui_p->sel_frame : ui_p->line);
 		icon_box(g, m, cx + (cw - isz) / 2, cy + 5, isz);
-		gd_text_c(g, t->f_small, cx + cw / 2, cy + 6 + isz, cw - 8, m->name, on ? ui_p->on_sel : m->proper ? ui_p->name : ui_p->name_part);
+		gd_text_mc(g, t->f_small, cx + cw / 2, cy + 6 + isz, cw - 8, m->name, on ? ui_p->on_sel : m->proper ? ui_p->name : ui_p->name_part, on);
 	}
 	gd_unclip(g);
 	{ int per = cols * rows, trows = (n + cols - 1) / cols; if (trows > rows) scrollbar(g, t, trows, rows, top / cols); (void)per; }
@@ -225,18 +231,27 @@ void ui_rows(gd_t *g, const ui_theme *t, const ui_row *r, int n, int sel, int to
 	}
 	gd_unclip(g); scrollbar(g, t, n, per, top);
 }
-/* one line per statistic: label left, value right; top = first visible line, scrollbar when it does not all fit */
-int ui_stats_per(const ui_theme *t) { return (view_h(t) - 6) / (gd_font_h(t->f_body) + 6); }
-void ui_stats(gd_t *g, const ui_theme *t, const ui_row *r, int n, int top) {
-	int lh = gd_font_h(t->f_body) + 6, per = ui_stats_per(t), i, x = t->pad + 2, w = t->w - t->pad * 2 - 6;
-	gd_clip(g, 0, t->hdr_h, t->w, view_h(t));
+/* one line per statistic: label left, value right; top = first visible line, xo = horizontal scroll. The content is as wide as the widest
+   "label  value" line (at least the screen), so nothing overlaps; scroll bars show when it does not all fit. */
+int ui_stats_per(const ui_theme *t) { return (view_h(t) - 6 - 8) / (gd_font_h(t->f_body) + 6); }
+int ui_stats_width(const ui_theme *t, const ui_row *r, int n) {
+	int i, w = t->w - t->pad * 2 - 6, cw = gd_text_w(t->f_body, "W");
+	for (i = 0; i < n; i++) { int lw = gd_text_w(t->f_body, r[i].label) + gd_text_w(t->f_body, r[i].value) + cw * 2; if (lw > w) w = lw; }
+	return w;
+}
+void ui_stats(gd_t *g, const ui_theme *t, const ui_row *r, int n, int top, int xo) {
+	int lh = gd_font_h(t->f_body) + 6, per = ui_stats_per(t), i, x = t->pad + 2 - xo, cwid = ui_stats_width(t, r, n), vh = view_h(t) - 8;
+	gd_clip(g, 0, t->hdr_h, t->w - 5, vh + 8);
 	for (i = 0; i < per && top + i < n; i++) {
 		int y = t->hdr_h + 5 + i * lh, vw = gd_text_w(t->f_body, r[top + i].value);
 		gd_text(g, t->f_body, x, y, r[top + i].label, UI_DIM);
-		gd_text(g, t->f_body, x + w - vw, y, r[top + i].value, UI_TXT);
-		gd_rect(g, x, y + lh - 3, w, 1, UI_LINE);
+		gd_text(g, t->f_body, x + cwid - vw, y, r[top + i].value, UI_TXT);
+		gd_rect(g, x, y + lh - 3, cwid, 1, UI_LINE);
 	}
 	gd_unclip(g); scrollbar(g, t, n, per, top);
+	{ int vis = t->w - t->pad * 2 - 6;     /* horizontal bar along the bottom of the view */
+	  if (cwid > vis) { int by = t->h - t->bar_h - 6, bl = vis * vis / cwid; if (bl < 12) bl = 12;
+		gd_rect(g, t->pad, by + 2, vis, 2, UI_LINE); gd_rect(g, t->pad + (vis - bl) * xo / (cwid - vis), by + 1, bl, 4, UI_ACC); } }
 }
 void ui_props(gd_t *g, const ui_theme *t, const ui_row *r, int n, int top) {
 	int y = t->hdr_h + 6 - top, i, x = t->pad + 2, w = t->w - t->pad * 2 - 6;
